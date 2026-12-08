@@ -22,7 +22,7 @@ During an outage, enough clients like that turn a short failure into a long one:
 - **Idempotency safety.** GET, HEAD, OPTIONS, PUT and DELETE are retried. POST and PATCH are retried only with an `Idempotency-Key` header.
 - **`Retry-After`** in delay-seconds and HTTP-date forms, clamped to `max_retry_after`. If the wait does not fit in the remaining deadline, the client fails *now* with `DeadlineExceeded` instead of sleeping only to fail.
 - **Client-side token bucket.** Every attempt takes a token, retries included.
-- **Circuit breaker** (closed / open / half-open): after repeated 5xx or transport failures, calls fail fast with `CircuitOpen` without touching the network.
+- **Circuit breaker** (closed / open / half-open): after repeated 5xx or transport failures, calls fail fast with `CircuitOpen` without touching the network. Use one per client (`CircuitBreaker`) or one per host (`HostCircuitBreakers`).
 - **Retry budget**: retries are capped at a fraction of recent calls over a sliding window.
 - **Injectable clock and RNG.** The test suite never sleeps for real and asserts exact backoff sequences.
 - **Structured per-attempt events** (`AttemptEvent`) passed to a callback and logged on the `resilab` logger at DEBUG.
@@ -51,7 +51,7 @@ flowchart LR
 | `resilab/policy.py` | `RetryPolicy` (frozen dataclass): backoff and jitter, what is retryable |
 | `resilab/retry_after.py` | `parse_retry_after`: seconds or HTTP-date to a delay, or `None` |
 | `resilab/ratelimit.py` | `TokenBucket`: continuous refill, FIFO `asyncio.Lock`, `max_wait` |
-| `resilab/breaker.py`, `budget.py` | `CircuitBreaker`, `RetryBudget` |
+| `resilab/breaker.py`, `budget.py` | `CircuitBreaker`, `HostCircuitBreakers` (per host, LRU-bounded), `RetryBudget` |
 | `resilab/clock.py` | `Clock` protocol, `RealClock`, `FakeClock` |
 | `resilab/events.py`, `errors.py` | `AttemptEvent`; `DeadlineExceeded`, `RetriesExhausted` |
 | `mock_server/app.py` | FastAPI app factory with failure scenarios and admin endpoints |
@@ -214,7 +214,6 @@ Current suite: **434 tests, all passing in about 1-2 s** (`pytest -q`, Python 3.
 
 - Single process: the `TokenBucket` is in-memory and per event loop, not a distributed limiter.
 - The circuit breaker and retry budget are per client instance and in memory. A fleet of instances does not share them.
-- One breaker per client, not per host: a client that talks to several hosts trips on all of them together.
 - Retries rebuild the request from its arguments. Streaming (generator) request bodies cannot be replayed.
 - The experiment runs client and server on one machine over localhost, so there is no network variance and the two share CPU (see caveats above).
 - The deadline is enforced by the event loop, so a busy loop can overshoot it by a few ms (up to 46 ms observed in the experiment).
@@ -225,7 +224,6 @@ Current suite: **434 tests, all passing in about 1-2 s** (`pytest -q`, Python 3.
 ## Future work
 
 - Open-loop workload in the experiment (Poisson arrivals), where the retry budget should help, and a combined breaker + budget config.
-- Circuit breakers keyed by host.
 - Distributed rate limiting (e.g. a Redis token bucket), which trades accuracy for coordination cost.
 - Experiment across two machines with injected network latency.
 
