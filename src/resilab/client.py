@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from resilab.breaker import CircuitBreaker
+from resilab.breaker import CircuitBreaker, HostCircuitBreakers
 from resilab.budget import RetryBudget
 from resilab.clock import Clock, RealClock
 from resilab.errors import CircuitOpen, DeadlineExceeded, RetriesExhausted
@@ -61,7 +61,8 @@ class ResilientClient:
       :class:`DeadlineExceeded`, raised before sleeping.
 
     With a ``circuit_breaker``, an open circuit raises :class:`CircuitOpen`
-    before any request is sent, including between retries of one call.
+    before any request is sent, including between retries of one call. Pass a
+    :class:`HostCircuitBreakers` to keep a separate breaker per host.
 
     With a ``retry_budget``, a retry that would exceed the budget is not made:
     the call ends as if it had run out of attempts.
@@ -83,7 +84,7 @@ class ResilientClient:
         attempt_timeout: float = 10.0,
         deadline: float | None = None,
         rate_limiter: TokenBucket | None = None,
-        circuit_breaker: CircuitBreaker | None = None,
+        circuit_breaker: CircuitBreaker | HostCircuitBreakers | None = None,
         retry_budget: RetryBudget | None = None,
         clock: Clock | None = None,
         on_event: EventCallback | None = None,
@@ -188,7 +189,7 @@ class ResilientClient:
                 last_exception=last_exc,
             )
 
-        breaker = self.circuit_breaker
+        breaker = self._breaker_for(full_url)
         if self.retry_budget is not None:
             self.retry_budget.record_call()
 
@@ -302,6 +303,12 @@ class ResilientClient:
             await clock.sleep(delay)
 
         raise AssertionError("unreachable: the last attempt always returns or raises")
+
+    def _breaker_for(self, url: httpx.URL) -> CircuitBreaker | None:
+        configured = self.circuit_breaker
+        if isinstance(configured, HostCircuitBreakers):
+            return configured.for_host(url.host)
+        return configured
 
     def _report_status(self, breaker: CircuitBreaker | None, status: int) -> None:
         """Tell the breaker what a response says about the server's health.

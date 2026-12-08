@@ -15,6 +15,7 @@ from resilab import (
     CircuitOpen,
     DeadlineExceeded,
     FakeClock,
+    HostCircuitBreakers,
     ResilientClient,
     RetriesExhausted,
     RetryPolicy,
@@ -205,3 +206,36 @@ async def test_response_inside_circuit_open_carries_history() -> None:
     response = info.value.last_response
     assert response is not None
     assert attempt_history(response) == info.value.history
+
+
+async def test_per_host_breakers_isolate_a_failing_host() -> None:
+    clock = FakeClock()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503 if request.url.host == "down.example" else 200)
+
+    registry = HostCircuitBreakers(failure_threshold=2, clock=clock)
+    async with ResilientClient(
+        policy=RetryPolicy(max_attempts=1),
+        clock=clock,
+        circuit_breaker=registry,
+        transport=httpx.MockTransport(handler),
+    ) as client:
+        for _ in range(2):
+            await client.get("http://down.example/x")
+        with pytest.raises(CircuitOpen):
+            await client.get("http://down.example/x")
+        # A single shared breaker would refuse this too.
+        assert (await client.get("http://up.example/x")).status_code == 200
+    assert state(registry.for_host("down.example")) == "open"
+    assert state(registry.for_host("up.example")) == "closed"
+
+
+async def test_per_host_breaker_uses_base_url_host() -> None:
+    clock = FakeClock()
+    registry = HostCircuitBreakers(failure_threshold=1, clock=clock)
+    client, _, _ = make_client([503], clock=clock, max_attempts=1)
+    client.circuit_breaker = registry
+    async with client:
+        await client.get("/x")
+    assert registry.hosts() == ["test"]
