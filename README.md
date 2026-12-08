@@ -163,21 +163,21 @@ What `request()` does with each outcome:
 
 ## Measured results
 
-Command: `python -m experiments.outage --repeats 3`, run 2026-12-08 on Linux x86_64 (Intel Xeon @ 2.30 GHz, 4 logical CPUs), Python 3.12.3. 50 concurrent clients, 20 s per run, server outage from 5 s to 10 s, seed 0, 3 repeats per config. Each client loops `GET /ok` with 80-120 ms think time, so the workload is *closed-loop*: a client sends its next call when the previous one ends. Full table: [`experiments/results/results.md`](experiments/results/results.md); per-run data: `results.json`.
+Command: `python -m experiments.outage --repeats 3`, run 2026-12-08 (after the `TokenBucket` fix described below) on Linux x86_64 (Intel Xeon @ 2.30 GHz, 4 logical CPUs), Python 3.12.3. 50 concurrent clients, 20 s per run, server outage from 5 s to 10 s, seed 0, 3 repeats per config. Each client loops `GET /ok` with 80-120 ms think time, so the workload is *closed-loop*: a client sends its next call when the previous one ends. Full table: [`experiments/results/results.md`](experiments/results/results.md); per-run data: `results.json`.
 
 ![Server requests per second over time for each retry strategy, with the outage window shaded](experiments/results/chart.png)
 
-Mean of 3 repeats. Before the outage, every config put about 465-490 requests/s on the server.
+Mean of 3 repeats. Before the outage, every config put about 477-491 requests/s on the server.
 
-| | naive | backoff, no jitter | backoff, full jitter | resilient | + breaker | + budget |
-|---|---|---|---|---|---|---|
-| server requests during the 5 s outage | **6,976** | 550 | 974 | 1,137 | **425** | 1,663 |
-| peak server req/s during outage | **1,576** | 400 | 591 | 577 | 572 | 571 |
-| retry amplification (server requests / logical call) | 1.87 | 1.08 | 1.12 | 1.13 | 0.80 | 1.10 |
-| calls started during outage / failed | 374 / 326 | 100 / 50 | 172 / 124 | 215 / 166 | 2,114 / 2,113 | 881 / 874 |
-| p95 latency, calls started during outage | 700 ms | 3,150 ms | 2,390 ms | 1,877 ms | **2 ms** | 1,286 ms |
-| first success after the outage ends | 16 ms | 1,349 ms | 8 ms | 6 ms | 17 ms | 4 ms |
-| recovery to 90% of baseline success rate | 0 ms | 1,583 ms | 833 ms | 583 ms | 1,083 ms | 0 ms |
+| | naive | backoff, no jitter | backoff, full jitter | resilient | + breaker | + budget | + breaker + budget |
+|---|---|---|---|---|---|---|---|
+| server requests during the 5 s outage | **7,572** | 552 | 984 | 1,136 | **425** | 1,691 | **425** |
+| peak server req/s during outage | **1,647** | 408 | 585 | 575 | 573 | 581 | 579 |
+| retry amplification (server requests / logical call) | 1.94 | 1.07 | 1.12 | 1.13 | 0.80 | 1.10 | 0.80 |
+| calls started during outage / failed | 399 / 355 | 100 / 50 | 179 / 131 | 213 / 166 | 2,111 / 2,111 | 895 / 891 | 2,113 / 2,113 |
+| p95 latency, calls started during outage | 634 ms | 3,119 ms | 2,392 ms | 1,888 ms | **2 ms** | 1,287 ms | **1 ms** |
+| first success after the outage ends | 11 ms | 1,329 ms | 6 ms | 6 ms | 39 ms | 7 ms | 26 ms |
+| recovery to 90% of baseline success rate | 0 ms | 1,500 ms | 750 ms | 583 ms | 917 ms | 0 ms | 917 ms |
 
 Configs:
 - **naive**: fixed 10 ms delay, up to 20 attempts, no deadline.
@@ -185,19 +185,44 @@ Configs:
 - **resilient**: the full-jitter backoff plus a 2 s deadline and a 15 req/s (burst 5) token bucket per client.
 - **+ breaker**: resilient plus a circuit breaker per client that opens after 5 consecutive failures, with a 1 s cool-off.
 - **+ budget**: resilient plus a retry budget per client of 20% of calls + 3, over a 10 s window.
+- **+ breaker + budget**: resilient plus both of the above.
 
 What the numbers show:
 
-- **Naive retries roughly triple the load on a server that is already failing.** It received about 1,580 req/s at peak during the outage against a ~480 req/s baseline: 6,976 requests in 5 s, 6-13x what the backoff configs sent. Here the outage was a switch, so naive recovered instantly. In a real overload, that extra load is what keeps the service down.
-- **Without jitter, retries come in synchronized waves.** The no-jitter series is near zero, then spikes together around 6.5 s and 8.3 s. After the outage ends, it goes silent for about 1.3 s because every client is asleep in the same 1.6 s backoff step. Its first success came 1,349 ms after the outage ended, against 8 ms with full jitter.
-- **Jitter is not free.** No-jitter sent the *fewest* requests during the outage (550 vs 974), because its clients spent more time asleep together. The gain from full jitter is faster recovery (833 ms vs 1,583 ms) and no synchronized bursts, not lower total load.
-- **The deadline trades failures for bounded waiting.** A 2 s deadline cut p95 latency for outage-time calls from 2,390 ms to 1,877 ms, but more of them failed (166 vs 124).
-- **The circuit breaker cut outage load by 63%** (425 vs 1,137 requests) and turned 2 s waits into 2 ms failures. The cost is slower recovery: 1,083 ms vs 583 ms, because each client waits out its 1 s cool-off before probing. Amplification drops below 1 because refused calls count as calls but send nothing.
-- **The retry budget made outage load *worse* in this workload** (1,663 vs 1,137 requests). Once a client's budget is spent, each call makes one attempt and gives up immediately. Because the loop is closed, the client then sends its next call sooner, and fresh first attempts are not limited by the budget. The chart shows load climbing back to ~500 req/s from about 7.5 s into the outage. A budget limits *retries*, not *calls*. It pays off with open-loop traffic (independent users whose arrival rate does not depend on how fast calls fail), which this experiment does not model. Paired with a breaker, the fast failures would not reach the server at all.
+- **Naive retries roughly triple the load on a server that is already failing.** It received about 1,650 req/s at peak during the outage against a ~490 req/s baseline: 7,572 requests in 5 s, 7-14x what the backoff configs sent. Here the outage was a switch, so naive recovered instantly. In a real overload, that extra load is what keeps the service down.
+- **Without jitter, retries come in synchronized waves.** The no-jitter series is near zero, then spikes together around 6.5 s and 8.3 s. After the outage ends, it goes silent for about 1.3 s because every client is asleep in the same 1.6 s backoff step. Its first success came 1,329 ms after the outage ended, against 6 ms with full jitter.
+- **Jitter is not free.** No-jitter sent the *fewest* requests during the outage (552 vs 984), because its clients spent more time asleep together. The gain from full jitter is faster recovery (750 ms vs 1,500 ms) and no synchronized bursts, not lower total load.
+- **The deadline trades failures for bounded waiting.** A 2 s deadline cut p95 latency for outage-time calls from 2,392 ms to 1,888 ms, but more of them failed (166 vs 131).
+- **The circuit breaker cut outage load by 63%** (425 vs 1,136 requests) and turned 2 s waits into 2 ms failures. The cost is slower recovery: 917 ms vs 583 ms, because each client waits out its 1 s cool-off before probing. Amplification drops below 1 because refused calls count as calls but send nothing.
+- **The retry budget made outage load *worse* in this workload** (1,691 vs 1,136 requests). Once a client's budget is spent, each call makes one attempt and gives up immediately. Because the loop is closed, the client then sends its next call sooner, and fresh first attempts are not limited by the budget. The chart shows load climbing back to ~500 req/s from about 7.5 s into the outage. A budget limits *retries*, not *calls*. It pays off with open-loop traffic (independent users whose arrival rate does not depend on how fast calls fail): see the open-loop run below. Adding a breaker on top hides the problem: the combined config matched the breaker alone (425 requests), because an open breaker refuses calls before the budget is consulted.
 - **The token bucket did not bind in this workload.** Each client's normal rate (~10 req/s) is below the bucket's 15 req/s, and backoff already spaces retries, so this experiment does not demonstrate its effect.
-- **The deadline is enforced to within event-loop lag.** Across the 2 s-deadline configs, the slowest call took up to 2,011 ms in this run (2,046 ms in an earlier run): 50 clients and the server share 4 CPUs, so a cancelled task resumes a few ms late.
+- **The deadline is enforced to within event-loop lag.** Across the 2 s-deadline configs, the slowest call took up to 2,001 ms in this run (2,046 ms in an earlier run; 2,086 ms in the open-loop run, where each client has up to 20 calls in flight): 50 clients and the server share 4 CPUs, so a cancelled task resumes a few ms late.
 
-Caveats: client and server run on one machine over localhost, so there is no network latency or variance and they compete for CPU. The server answers outage 503s from middleware almost for free, whereas a real failing service is usually slower and more expensive per request. The workload is closed-loop, which favors strategies that fail slowly. These numbers show relative behavior, not production capacity.
+### Open-loop workload
+
+The run above is closed-loop. Real users arrive whether or not earlier calls failed, so I added an open-loop mode: each client issues calls as a Poisson process at 7 calls/s (about the closed loop's rate), with at most 20 calls in flight per client. Arrivals beyond that cap are *shed*: recorded as failed and never sent. Command: `python -m experiments.outage --repeats 3 --workload open --rate 7`. Full table: [`experiments/results/open_loop/results.md`](experiments/results/open_loop/results.md).
+
+![Server requests per second over time for each retry strategy under open-loop arrivals](experiments/results/open_loop/chart.png)
+
+Mean of 3 repeats; about 1,795 calls arrived during the outage in every config.
+
+| | naive | backoff, no jitter | backoff, full jitter | resilient | + breaker | + budget | + breaker + budget |
+|---|---|---|---|---|---|---|---|
+| server requests during the 5 s outage | 4,374 | 4,449 | 4,234 | 3,829 | **447** | 2,627 | **446** |
+| calls shed by the in-flight cap | 892 | 683 | 618 | 50 | 0 | 0 | 0 |
+| outage-time calls that failed | 751 | 838 | 794 | 1,250 | 1,796 | 1,792 | 1,795 |
+| p95 latency, calls started during outage | 5,720 ms | 5,364 ms | 4,952 ms | 2,009 ms | **74 ms** | 620 ms | 66 ms |
+| recovery to 90% of baseline success rate | 250 ms | 250 ms | 250 ms | 0 ms | 917 ms | 0 ms | 917 ms |
+
+What changes when arrivals don't wait:
+
+- **The retry budget now helps.** It cut outage load by 31% against plain resilient (2,627 vs 3,829 requests) and p95 for outage-time calls from 2,009 ms to 620 ms. That confirms the closed-loop explanation above: the budget limits retries, and only an open loop stops a fast failure from turning into an earlier next call. The cost is that almost every outage-time call fails (1,792 of ~1,795, against 1,250).
+- **The breaker matters most: 88% less outage load** (447 vs 3,829) and a 74 ms p95, again paid for with ~0.9 s slower recovery. Adding the budget on top changed nothing measurable (446 vs 447): once the breaker is open, there are no retries left for the budget to refuse.
+- **Without a deadline, an outage becomes a backlog.** Calls keep arriving while earlier ones are still retrying, so the three no-deadline configs hit the 20-in-flight cap and shed 600-900 calls. Their load stays high for about 2 s after the outage ends while the backlog drains (visible in the chart). Their p95 for outage-time calls is 5-6 s.
+- **Jitter made little difference to load here** (4,234 vs 4,449 requests). The closed loop's synchronized waves don't form, because new arrivals keep desynchronizing the clients. The in-flight cap also limits naive, so its amplification here (1.71) understates what an uncapped client would send.
+- **This run found a bug in `TokenBucket`.** The first open-loop run showed resilient calls lasting up to 3.2 s against a 2 s deadline. `acquire(max_wait=...)` checked the deadline only after taking the bucket's lock. A call queued behind the client's other in-flight calls could spend its whole budget in the queue and then sleep for tokens on top. Time in the queue now counts against `max_wait`, with regression tests. After the fix, the slowest outage-time call took 2,086 ms. The numbers above are from the re-run.
+
+Caveats: client and server run on one machine over localhost, so there is no network latency or variance and they compete for CPU. The server answers outage 503s from middleware almost for free, whereas a real failing service is usually slower and more expensive per request. The closed-loop workload favors strategies that fail slowly; the open-loop run does not, but its per-client in-flight cap limits how much a misbehaving client can send. These numbers show relative behavior, not production capacity.
 
 ## Testing approach
 
@@ -216,14 +241,14 @@ Current suite: **434 tests, all passing in about 1-2 s** (`pytest -q`, Python 3.
 - The circuit breaker and retry budget are per client instance and in memory. A fleet of instances does not share them.
 - Retries rebuild the request from its arguments. Streaming (generator) request bodies cannot be replayed.
 - The experiment runs client and server on one machine over localhost, so there is no network variance and the two share CPU (see caveats above).
-- The deadline is enforced by the event loop, so a busy loop can overshoot it by a few ms (up to 46 ms observed in the experiment).
+- The deadline is enforced by the event loop, so a busy loop can overshoot it by a few ms (up to 86 ms observed in the experiments).
 - `AttemptEvent.url`, DEBUG logs and exception messages drop the query string by default (`log_query=True` keeps it). Headers and bodies are never logged, but the path is, so do not put secrets in URL paths.
 - The mock server is a local test tool: its `/admin/*` endpoints are unauthenticated. The request timeline is capped (`max_timeline`, default 1,000,000 entries, with drops counted), but orders and idempotency keys stay in memory until `/admin/reset`. Bind it to localhost only.
 - `Retry-After` HTTP-dates are compared with the local wall clock, so clock skew between client and server shifts the wait.
 
 ## Future work
 
-- Open-loop workload in the experiment (Poisson arrivals), where the retry budget should help, and a combined breaker + budget config.
+- A slow-failure run (`--outage-mode slow`), where the server holds each request before failing it. The flag exists, but there are no published results yet.
 - Distributed rate limiting (e.g. a Redis token bucket), which trades accuracy for coordination cost.
 - Experiment across two machines with injected network latency.
 
