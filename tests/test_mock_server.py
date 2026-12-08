@@ -257,3 +257,27 @@ async def test_timeline_records_arrival_time_not_completion(
     await http.get("/slow", params={"delay": 0.0})  # arrives at t=1, held again
     buckets = (await http.get("/admin/timeline", params={"bucket_ms": 1000})).json()["buckets"]
     assert [b["total"] for b in buckets] == [1, 1]
+
+
+async def test_partial_outage_fails_about_the_requested_share(http: httpx.AsyncClient) -> None:
+    await http.post("/admin/outage", json={"duration_s": 5, "failure_rate": 0.6})
+    statuses = [(await http.get("/ok")).status_code for _ in range(500)]
+    assert set(statuses) == {200, 503}
+    assert 0.5 < statuses.count(503) / 500 < 0.7
+
+
+async def test_partial_outage_is_reproducible_after_reset(http: httpx.AsyncClient) -> None:
+    async def run() -> list[int]:
+        await http.post("/admin/reset")
+        await http.post("/admin/outage", json={"duration_s": 5, "failure_rate": 0.5})
+        return [(await http.get("/ok")).status_code for _ in range(50)]
+
+    assert await run() == await run()
+
+
+@pytest.mark.parametrize("rate", [0.0, -0.1, 1.5])
+async def test_outage_rejects_failure_rate_outside_0_to_1(
+    http: httpx.AsyncClient, rate: float
+) -> None:
+    body = {"duration_s": 5, "failure_rate": rate}
+    assert (await http.post("/admin/outage", json=body)).status_code == 422
