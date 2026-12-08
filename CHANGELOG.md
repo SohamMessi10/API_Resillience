@@ -39,6 +39,8 @@ version in `pyproject.toml` (0.1.0) is the one the first release will carry.
   Hypothesis property test).
 - A rate-limit wait equal to the remaining deadline slept and then failed; it
   is now refused up front.
+- The mock server stamped each request when it finished rather than when it
+  arrived, so requests held by a slow outage were counted one delay late.
 - `TokenBucket.acquire(max_wait=...)` did not count time spent queued for its
   lock, so a call could overrun its deadline by more than a second under
   concurrency (found by the open-loop experiment).

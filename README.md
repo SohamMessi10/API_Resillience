@@ -232,6 +232,30 @@ What changes when arrivals don't wait:
 - **Jitter made little difference to load here** (4,234 vs 4,449 requests). The closed loop's synchronized waves don't form, because new arrivals keep desynchronizing the clients. The in-flight cap also limits naive, so its amplification here (1.71) understates what an uncapped client would send.
 - **This run found a bug in `TokenBucket`.** The first open-loop run showed resilient calls lasting up to 3.2 s against a 2 s deadline. `acquire(max_wait=...)` checked the deadline only after taking the bucket's lock. A call queued behind the client's other in-flight calls could spend its whole budget in the queue and then sleep for tokens on top. Time in the queue now counts against `max_wait`, with regression tests. After the fix, the slowest outage-time call took 2,086 ms. The numbers above are from the re-run.
 
+### Slow-failure outage
+
+In the runs above the server answers 503 at once. A struggling service often fails slowly instead, so this run holds each request for 1 s during the outage before answering 503 (closed loop, otherwise the same as the first table). Command: `python -m experiments.outage --repeats 3 --outage-mode slow --slow-delay 1.0`. Full table: [`experiments/results/slow_outage/results.md`](experiments/results/slow_outage/results.md).
+
+![Server requests per second over time for each retry strategy when the outage holds each request for 1 s](experiments/results/slow_outage/chart.png)
+
+Mean of 3 repeats.
+
+| | naive | backoff, no jitter | backoff, full jitter | resilient | + breaker | + budget | + breaker + budget |
+|---|---|---|---|---|---|---|---|
+| server requests during the 5 s outage | 251 | 202 | 236 | 252 | 251 | 250 | 251 |
+| calls started during outage / failed | 50 / 0 | 50 / 0 | 50 / 0 | 150 / 100 | 150 / 150 | 150 / 100 | 150 / 150 |
+| p95 latency, calls started during outage | 5,099 ms | 5,523 ms | **7,236 ms** | 2,002 ms | 2,001 ms | 2,002 ms | 2,002 ms |
+| failed calls, whole run | 0 | 0 | 0 | 100 | **619** | 100 | **617** |
+| recovery to 90% of baseline success rate | 250 ms | 500 ms | **2,083 ms** | 417 ms | **1,333 ms** | 250 ms | 1,500 ms |
+
+What changes when failures are slow:
+
+- **The slowness itself caps the load, so retry strategy barely matters for load.** Each closed-loop client has one request in flight, and every request now takes 1 s, so 50 clients cannot send more than ~250 requests in 5 s. Every config landed at 202-252, against 7,572 for naive retries in the fast outage. Here a thread or connection pool fills up instead, and the cost moves to latency.
+- **Without a deadline, calls wait out the whole outage.** Naive calls started during the outage took 5.1 s (p95) and all eventually succeeded. Full-jitter backoff was the *slowest* (7.2 s p95, 2.1 s recovery): slow attempts plus random backoff push some calls well past the outage end. The 2 s deadline caps waiting at 2.0 s and fails two thirds of those calls instead.
+- **The circuit breaker tripped too late and hurt.** It opens after 5 consecutive failures, and each failure now takes ~1 s, so it opened about 5 s in, just as the outage ended. It then refused healthy calls for its 1 s cool-off: 619 failed calls against 100 for plain resilient, recovery 1,333 ms against 417 ms, and no load reduction during the outage. A count-based threshold is a time threshold of `failure_threshold × time per failure`. Against slow failures, a breaker needs a short per-attempt timeout or a slow-call/failure-rate rule. resilab's breaker has neither yet.
+- **The budget did nothing here**, because calls rarely got to retry within the 2 s deadline.
+- **This run found a measurement bug.** The mock server stamped each request when it *finished*, so every held request landed 1 s late. The first slow-outage run showed every config at ~200 outage requests and a flat 200 req/s peak. Requests are now bucketed by arrival time, with a regression test, and the numbers above are from the re-run. Fast-outage requests finish within milliseconds, so the shift there is at most a few requests near a bucket edge; those runs were not repeated.
+
 Caveats: client and server run on one machine over localhost, so there is no network latency or variance and they compete for CPU. The server answers outage 503s from middleware almost for free, whereas a real failing service is usually slower and more expensive per request. The closed-loop workload favors strategies that fail slowly; the open-loop run does not, but its per-client in-flight cap limits how much a misbehaving client can send. These numbers show relative behavior, not production capacity.
 
 ## Testing approach
@@ -258,7 +282,7 @@ Current suite: **484 tests, all passing in about 2 s** (`pytest -q`, Python 3.12
 
 ## Future work
 
-- A slow-failure run (`--outage-mode slow`), where the server holds each request before failing it. The flag exists, but there are no published results yet.
+- A slow-call rule for the circuit breaker (open when calls are slow, not only when they fail), which the slow-outage run showed is needed.
 - Distributed rate limiting (e.g. a Redis token bucket), which trades accuracy for coordination cost.
 - Experiment across two machines with injected network latency.
 

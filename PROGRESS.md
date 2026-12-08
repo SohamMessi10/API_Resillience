@@ -38,12 +38,15 @@ COMPLETED:
 - docs/portfolio.md: resume bullets, LinkedIn text, interview points, demo script; numbers only from the committed experiment run. VERIFIED against results.md
 - Experiment: open-loop Poisson workload (`--workload open --rate --max-in-flight`, shed calls recorded), `--outage-mode fast|slow`, resilient+breaker+budget config. Open loop and closed loop both re-run with 3 repeats after the TokenBucket fix. VERIFIED (2026-12-08 05:25-05:50 UTC)
 - TokenBucket.acquire: max_wait now bounds the time queued for the lock as well as the refill sleep (bug found by the open-loop run). VERIFIED (regression tests fail before the fix, pass after)
+- Slow-failure outage run (`--outage-mode slow --slow-delay 1.0`, closed loop, 3 repeats), published in experiments/results/slow_outage/. VERIFIED (2026-12-08 06:14 UTC)
+- Mock server buckets requests by arrival time, not completion (bug found by the first slow-outage run). VERIFIED (regression test fails before the fix, pass after)
 
 NEXT:
 - Soham: review and merge PRs #1 -> #10 in order (stacked), with merge commits.
-- Experiment: publish a slow-failure run (`--outage-mode slow`).
+- Circuit breaker: a slow-call or failure-rate rule. The slow-outage run showed a count-based breaker opening only as the outage ended (5 failures x ~1 s each).
 
 KNOWN BUGS:
+- Fast-outage results (closed and open loop) were produced before the arrival-time fix. Requests there finish within ms, so at most a few requests near a 250 ms bucket edge could move; not re-run.
 - Deadline overshoot under event-loop load: in the experiment, the slowest call under a 2.000 s deadline took up to 2.046 s in the closed loop and 2.086 s in the open loop (50 clients + server on 4 CPUs). Inherent to cooperative scheduling; documented, not fixed.
 
 TECHNICAL DEBT:
