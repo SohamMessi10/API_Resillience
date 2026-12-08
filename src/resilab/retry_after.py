@@ -16,6 +16,8 @@ import time
 from collections.abc import Callable
 from email.utils import parsedate_to_datetime
 
+_ASCII_NUMBER = frozenset("0123456789.")
+
 
 def parse_retry_after(
     value: str | None,
@@ -54,8 +56,10 @@ def parse_retry_after(
 def _parse_seconds(text: str) -> float | None:
     # Only plain decimal numbers count; float() would also accept "inf", "nan",
     # "1e3" and "_" separators, none of which a server legitimately sends.
+    # ASCII only: str.isdigit() also accepts characters such as "¹" (which
+    # float() then rejects with ValueError) and "٣" (which it reads as 3).
     body = text[1:] if text[0] in "+-" else text
-    if not body or not all(ch.isdigit() or ch == "." for ch in body) or body.count(".") > 1:
+    if not body or not all(ch in _ASCII_NUMBER for ch in body) or body.count(".") > 1:
         return None
     if body == ".":
         return None
