@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
 from collections.abc import Callable
@@ -19,6 +20,19 @@ from resilab.retry_after import parse_retry_after
 logger = logging.getLogger("resilab")
 
 HISTORY_EXTENSION = "resilab.attempts"
+
+
+def _expired(guard: object, left: float | None) -> bool:
+    """Whether a TimeoutError came from the deadline guard rather than the request.
+
+    asyncio.Timeout knows; its timer may fire a hair before the clock reaches
+    the deadline, so comparing clock readings alone is not reliable. Other
+    clocks fall back to checking the remaining time.
+    """
+    expired = getattr(guard, "expired", None)
+    if callable(expired):
+        return bool(expired())
+    return left is not None and left <= 0
 
 
 def attempt_history(response: httpx.Response) -> tuple[AttemptEvent, ...]:
@@ -171,21 +185,16 @@ class ResilientClient:
             timeout = self.attempt_timeout if left is None else min(self.attempt_timeout, left)
 
             started = clock.now()
+            # httpx applies the timeout per phase (connect, write, read), so one
+            # attempt could exceed it; the clock's timeout bounds the whole attempt.
+            guard = clock.timeout(left) if left is not None else contextlib.nullcontext()
             try:
-                if left is None:
+                async with guard:
                     response = await self._client.request(method, url, timeout=timeout, **kwargs)
-                else:
-                    # httpx applies the timeout per phase (connect, write, read),
-                    # so one attempt could exceed it; this bounds the whole attempt.
-                    async with clock.timeout(left):
-                        response = await self._client.request(
-                            method, url, timeout=timeout, **kwargs
-                        )
             except Exception as exc:
                 elapsed = clock.now() - started
                 last_exc, last_response = exc, None
-                deadline_hit = deadline_at is not None and clock.now() >= deadline_at
-                if isinstance(exc, TimeoutError) and deadline_hit:
+                if isinstance(exc, TimeoutError) and _expired(guard, remaining()):
                     record(attempt, elapsed, "give_up", "deadline reached mid-attempt", exc=exc)
                     raise deadline_exceeded("deadline reached during attempt") from exc
                 if not policy.is_retryable_exception(exc):

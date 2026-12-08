@@ -522,3 +522,13 @@ async def test_failing_event_callback_does_not_break_the_request(
     assert response.status_code == 200
     assert script.calls == 2
     assert sum("on_event callback raised" in r.getMessage() for r in caplog.records) == 2
+
+
+async def test_timeout_error_raised_by_the_request_is_not_mistaken_for_the_deadline() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise TimeoutError("raised by user code, not by the deadline")
+
+    async with ResilientClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(TimeoutError) as info:
+            await client.get("http://test/", deadline=30)
+    assert not isinstance(info.value, DeadlineExceeded)
