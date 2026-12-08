@@ -16,7 +16,7 @@ import random
 import time
 from collections import Counter, deque
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
@@ -38,11 +38,17 @@ class OutageRequest(BaseModel):
     until_epoch_ms: float | None = None
     duration_s: float | None = None
     start_in_s: float = 0.0
+    # "fast": answer 503 at once. "slow": hold each request for ``slow_delay_s``
+    # first, like a service that is overloaded rather than cleanly down.
+    mode: Literal["fast", "slow"] = "fast"
+    slow_delay_s: float = 1.0
 
     @model_validator(mode="after")
     def _one_end(self) -> OutageRequest:
         if (self.until_epoch_ms is None) == (self.duration_s is None):
             raise ValueError("give exactly one of until_epoch_ms or duration_s")
+        if self.slow_delay_s < 0:
+            raise ValueError("slow_delay_s must be >= 0")
         if self.start_in_s < 0 or (self.duration_s is not None and self.duration_s < 0):
             raise ValueError("times must be >= 0")
         return self
@@ -79,6 +85,7 @@ class ServerState:
         self.flaky_rngs: dict[int, random.Random] = {}
         self.fail_counts: Counter[str] = Counter()
         self.outage: tuple[float, float] | None = None  # [start, end) on self.clock
+        self.outage_delay = 0.0  # seconds each request is held during a slow outage
         self.orders: dict[int, dict[str, Any]] = {}
         self.idempotency: dict[str, tuple[bytes, int]] = {}
         self.lost_responses: Counter[str] = Counter()
@@ -141,6 +148,8 @@ def create_app(
         if request.url.path.startswith(ADMIN_PREFIX):
             return await call_next(request)
         if state.in_outage():
+            if state.outage_delay > 0:
+                await state.clock.sleep(state.outage_delay)
             response: Response = JSONResponse({"error": "outage"}, status_code=503)
         else:
             response = await call_next(request)
@@ -251,7 +260,7 @@ def create_app(
 
     @app.post("/admin/outage")
     async def outage(body: OutageRequest) -> dict[str, float]:
-        """Every non-admin endpoint returns 503 during the window."""
+        """Every non-admin endpoint returns 503 during the window (after a delay if slow)."""
         now = state.clock.now()
         start = now + body.start_in_s
         if body.duration_s is not None:
@@ -260,6 +269,7 @@ def create_app(
             assert body.until_epoch_ms is not None
             end = now + (body.until_epoch_ms / 1000 - state.wall_time())
         state.outage = (start, end)
+        state.outage_delay = body.slow_delay_s if body.mode == "slow" else 0.0
         return {"starts_in_s": start - now, "ends_in_s": end - now}
 
     @app.post("/admin/reset")
