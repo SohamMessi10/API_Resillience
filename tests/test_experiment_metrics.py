@@ -8,6 +8,7 @@ import pytest
 from experiments.outage import (
     METRIC_ROWS,
     CallRecord,
+    Workload,
     aggregate,
     fmt,
     outage_line,
@@ -92,3 +93,10 @@ def test_markdown_lists_only_the_configs_that_ran(tmp_path: Path) -> None:
     text = path.read_text()
     assert "- **naive**:" in text
     assert "resilient" not in text
+
+
+def test_workload_descriptions() -> None:
+    assert Workload().describe().startswith("closed loop")
+    text = Workload("open", rate=5, max_in_flight=3).describe()
+    assert "Poisson process at 5 calls/s" in text
+    assert "at most 3 in flight" in text
