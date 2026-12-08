@@ -4,7 +4,15 @@ from typing import Any
 
 import pytest
 
-from experiments.outage import METRIC_ROWS, CallRecord, aggregate, fmt, percentile, recovery_time
+from experiments.outage import (
+    METRIC_ROWS,
+    CallRecord,
+    aggregate,
+    fmt,
+    outage_line,
+    percentile,
+    recovery_time,
+)
 
 
 def test_percentile_interpolates() -> None:
@@ -55,3 +63,10 @@ def test_fmt_units() -> None:
     )
     assert fmt("failed_calls", {"mean": 50.0, "min": 50, "max": 50, "n": 3}) == "50"
     assert fmt("recovery_time_s", {"mean": None, "min": None, "max": None, "n": 0}) == "n/a"
+
+
+def test_outage_line_names_the_mode() -> None:
+    assert outage_line({}) == "- Outage mode: fast (503 at once)"
+    assert outage_line({"outage_mode": "slow", "slow_delay_s": 1.5}) == (
+        "- Outage mode: slow (each request held 1.5 s, then 503)"
+    )

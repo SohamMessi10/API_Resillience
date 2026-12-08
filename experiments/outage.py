@@ -235,6 +235,8 @@ async def run_config(
     duration: float,
     outage: tuple[float, float],
     seed: int,
+    outage_mode: str = "fast",
+    slow_delay: float = 1.0,
 ) -> dict[str, Any]:
     async with httpx.AsyncClient(base_url=base_url) as admin:
         records: list[CallRecord] = []
@@ -251,7 +253,12 @@ async def run_config(
         clock_start.append(time.monotonic())
         await admin.post(
             "/admin/outage",
-            json={"start_in_s": outage[0], "duration_s": outage[1] - outage[0]},
+            json={
+                "start_in_s": outage[0],
+                "duration_s": outage[1] - outage[0],
+                "mode": outage_mode,
+                "slow_delay_s": slow_delay,
+            },
         )
         go.set()
         await asyncio.gather(*tasks)
@@ -421,6 +428,12 @@ def fmt(key: str, cell: dict[str, Any]) -> str:
     return text
 
 
+def outage_line(meta: dict[str, Any]) -> str:
+    if meta.get("outage_mode") == "slow":
+        return f"- Outage mode: slow (each request held {meta['slow_delay_s']:g} s, then 503)"
+    return "- Outage mode: fast (503 at once)"
+
+
 def write_markdown(meta: dict[str, Any], summary: dict[str, Any], path: Path) -> None:
     names = list(summary)
     lines = [
@@ -433,6 +446,7 @@ def write_markdown(meta: dict[str, Any], summary: dict[str, Any], path: Path) ->
         f"- Clients C={meta['clients']}, duration T={meta['duration_s']} s, outage "
         f"{meta['outage_s'][0]}-{meta['outage_s'][1]} s, seed {meta['seed']}, "
         f"repeats {meta['repeats']}",
+        outage_line(meta),
         "- Workload: each client loops GET /ok with 80-120 ms think time between logical calls.",
         "- Values are the mean over repeats; (min-max) shown when repeats differ.",
         "",
@@ -531,7 +545,14 @@ async def main_async(args: argparse.Namespace) -> None:
         for rep in range(args.repeats):
             for cfg in selected:
                 result = await run_config(
-                    cfg, url, args.clients, args.duration, outage, args.seed + rep
+                    cfg,
+                    url,
+                    args.clients,
+                    args.duration,
+                    outage,
+                    args.seed + rep,
+                    outage_mode=args.outage_mode,
+                    slow_delay=args.slow_delay,
                 )
                 runs[cfg.name].append(result)
                 print(
@@ -555,6 +576,8 @@ async def main_async(args: argparse.Namespace) -> None:
         "seed": args.seed,
         "repeats": args.repeats,
         "bucket_ms": BUCKET_MS,
+        "outage_mode": args.outage_mode,
+        "slow_delay_s": args.slow_delay if args.outage_mode == "slow" else None,
     }
     out = Path(args.out)
     (out / "raw").mkdir(parents=True, exist_ok=True)
@@ -582,7 +605,16 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--only", nargs="*", help="run only these config names")
     parser.add_argument("--out", default=str(RESULTS_DIR))
+    parser.add_argument(
+        "--outage-mode",
+        choices=["fast", "slow"],
+        default="fast",
+        help="fast: 503 at once; slow: hold each request --slow-delay seconds, then 503",
+    )
+    parser.add_argument("--slow-delay", type=float, default=1.0)
     args = parser.parse_args()
+    if args.slow_delay < 0:
+        parser.error("--slow-delay must be >= 0")
     if not 0 <= args.outage_start < args.outage_end <= args.duration:
         parser.error("need 0 <= outage-start < outage-end <= duration")
     asyncio.run(main_async(args))
