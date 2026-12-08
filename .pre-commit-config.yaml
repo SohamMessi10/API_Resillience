@@ -1,0 +1,19 @@
+# Install once with: pip install pre-commit==4.7.0 && pre-commit install
+# The ruff rev matches the ruff pin in pyproject.toml; bump them together.
+# Generated experiment output is committed exactly as the script wrote it.
+exclude: ^experiments/results/
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: check-yaml
+      - id: check-toml
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
