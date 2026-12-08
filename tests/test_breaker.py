@@ -1,0 +1,93 @@
+import pytest
+
+from resilab.breaker import CircuitBreaker
+from resilab.clock import FakeClock
+
+
+def make(threshold: int = 3, timeout: float = 5.0) -> tuple[CircuitBreaker, FakeClock]:
+    clock = FakeClock()
+    return CircuitBreaker(failure_threshold=threshold, recovery_timeout=timeout, clock=clock), clock
+
+
+def test_starts_closed_and_allows() -> None:
+    breaker, _ = make()
+    assert breaker.state == "closed"
+    assert breaker.allow()
+
+
+def test_opens_after_threshold_consecutive_failures() -> None:
+    breaker, _ = make(threshold=3)
+    for _ in range(2):
+        breaker.record_failure()
+    assert breaker.state == "closed"
+    breaker.record_failure()
+    assert breaker.state == "open"
+    assert not breaker.allow()
+
+
+def test_success_resets_the_failure_count() -> None:
+    breaker, _ = make(threshold=3)
+    breaker.record_failure()
+    breaker.record_failure()
+    breaker.record_success()
+    breaker.record_failure()
+    breaker.record_failure()
+    assert breaker.state == "closed"
+    assert breaker.consecutive_failures == 2
+
+
+def test_open_turns_half_open_after_recovery_timeout() -> None:
+    breaker, clock = make(threshold=1, timeout=5.0)
+    breaker.record_failure()
+    clock.advance(4.9)
+    assert breaker.state == "open"
+    assert breaker.retry_in() == pytest.approx(0.1)
+    clock.advance(0.1)
+    assert breaker.state == "half_open"
+    assert breaker.retry_in() == 0.0
+
+
+def test_half_open_allows_one_probe_at_a_time() -> None:
+    breaker, clock = make(threshold=1)
+    breaker.record_failure()
+    clock.advance(5)
+    assert breaker.allow()
+    assert not breaker.allow()
+    breaker.record_neutral()
+    assert breaker.allow()
+
+
+def test_successful_probe_closes() -> None:
+    breaker, clock = make(threshold=1)
+    breaker.record_failure()
+    clock.advance(5)
+    assert breaker.allow()
+    breaker.record_success()
+    assert breaker.state == "closed"
+    assert breaker.allow()
+    assert breaker.allow()
+
+
+def test_failed_probe_reopens_and_restarts_timer() -> None:
+    breaker, clock = make(threshold=3, timeout=5.0)
+    for _ in range(3):
+        breaker.record_failure()
+    clock.advance(5)
+    assert breaker.allow()
+    breaker.record_failure()  # one failure in half-open is enough
+    assert breaker.state == "open"
+    clock.advance(4.9)
+    assert not breaker.allow()
+    clock.advance(0.1)
+    assert breaker.allow()
+
+
+def test_closed_has_no_retry_delay() -> None:
+    breaker, _ = make()
+    assert breaker.retry_in() == 0.0
+
+
+@pytest.mark.parametrize(("threshold", "timeout"), [(0, 1.0), (1, 0.0), (1, -1.0)])
+def test_invalid_config(threshold: int, timeout: float) -> None:
+    with pytest.raises(ValueError):
+        CircuitBreaker(failure_threshold=threshold, recovery_timeout=timeout)
