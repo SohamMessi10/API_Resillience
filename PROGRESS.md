@@ -1,3 +1,65 @@
+# PROGRESS
+
 PROJECT: API Resilience Lab
 CURRENT VERSION: 0.1.0
-CURRENT PHASE / STATUS: Tier 1 in progress (scaffold only)
+CURRENT PHASE / STATUS: Tier 1 (core library) VERIFIED. Tier 2 (mock server, CI, example) next.
+
+ARCHITECTURE:
+1. `resilab.ResilientClient` wraps `httpx.AsyncClient` and runs the retry loop.
+2. `RetryPolicy` (frozen dataclass) decides what is retryable and how long to back off.
+3. `TokenBucket` limits attempts per second on the client; every attempt, retries included, takes a token.
+4. `Clock` (real or fake) is the only source of time, so tests never sleep.
+5. Each attempt emits an `AttemptEvent` to an optional callback and to the `resilab` logger.
+
+TECH STACK (pinned in pyproject.toml, versions checked on PyPI 2026-12-08):
+- Python 3.12.3 locally (requires-python >= 3.11)
+- httpx 0.29.0 (runtime dependency)
+- pytest 9.2.0, pytest-asyncio 1.5.0 (asyncio_mode=auto), pytest-cov 7.1.0, ruff 0.17.6
+- setuptools 84.2.1 (build backend)
+
+COMPLETED:
+- Scaffold: pyproject, src layout, ruff + pytest config, MIT license. VERIFIED
+- Clock protocol, RealClock, FakeClock (records sleeps, timeout() guard). VERIFIED
+- Retry-After parser (delay-seconds, decimal seconds, HTTP-date, garbage -> None). VERIFIED
+- RetryPolicy: exponential backoff, full / equal / no jitter, status + exception + method classification. VERIFIED
+- TokenBucket: continuous refill, FIFO lock, max_wait, try_acquire. VERIFIED
+- ResilientClient: retry loop, idempotency gating, overall deadline, Retry-After, rate-limiter hookup, events, logging. VERIFIED
+
+NEXT:
+- Tier 2: FastAPI mock server + integration tests, GitHub Actions CI, quickstart example.
+
+KNOWN BUGS: none known.
+
+TECHNICAL DEBT:
+- Retried requests are rebuilt from the original kwargs each attempt; streaming (generator) bodies cannot be replayed and are not supported for retries.
+- A retryable response that ends in DeadlineExceeded is attached to the exception but does not carry the history extension.
+
+DECISIONS + WHY:
+- Exhaustion on a retryable status returns the last response, with history in `response.extensions["resilab.attempts"]` (read via `resilab.attempt_history`). Keeps the return type a plain `httpx.Response`, so callers' code does not change.
+- Exhaustion on a retryable exception raises `RetriesExhausted` chained to the last error. A non-retryable exception propagates unchanged.
+- A retryable failure on POST/PATCH without `Idempotency-Key` also raises `RetriesExhausted` (attempts=1) with reason text, so all "transport failed and we stopped" outcomes look the same.
+- `DeadlineExceeded` subclasses `TimeoutError` so generic timeout handling still catches it.
+- Retry-After: delay = max(backoff, min(retry_after, max_retry_after)). The clamp only limits the server's request; it never shortens our own backoff.
+- If the next delay is >= the remaining deadline, raise immediately instead of sleeping to fail.
+- Decimal Retry-After values ("1.5") are accepted although RFC 9110 only allows integers; rejecting them would make the client retry *sooner* than asked.
+- Retryable exceptions: ConnectError, ReadError, WriteError, RemoteProtocolError and all four httpx timeouts. Verified class names against httpx 0.29.0.
+- Per-attempt timeout is `min(attempt_timeout, remaining)`; because httpx applies it per phase, the client also wraps each attempt in `clock.timeout(remaining)` (asyncio.timeout for RealClock, no-op for FakeClock).
+- A failing `on_event` callback is logged and ignored, so metrics problems cannot fail requests.
+- httpx is pinned exactly (==0.29.0) as the handoff asked; a published library would normally use a compatible range.
+
+ENVIRONMENT VARIABLES: none
+
+COMMANDS VERIFIED:
+- `python3.12 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"`
+- `ruff check .` and `ruff format --check .`: clean
+- `pytest -q`: 357 passed (Tier 1, 2026-12-08)
+- `pytest --cov`: 97% line+branch coverage of src/resilab (Tier 1)
+
+LAST VERIFIED WORKING STATE: see `git log -1` on this commit (Tier 1 complete, 2026-12-08)
+
+CONCEPTS TO REVIEW:
+- Full jitter vs equal jitter vs no jitter; why synchronized retries cause load spikes.
+- Idempotency keys and at-least-once delivery.
+- Deadlines vs attempt counts; deadline propagation.
+- Token bucket refill math; asyncio.Lock fairness (FIFO).
+- Retry-After semantics (RFC 9110 section 10.2.3).
