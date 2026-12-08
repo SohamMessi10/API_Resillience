@@ -636,3 +636,27 @@ async def test_response_inside_deadline_exceeded_carries_history() -> None:
     assert response is not None
     assert attempt_history(response) == info.value.history
     assert attempt_history(response)[-1].decision == "give_up"
+
+
+async def test_query_string_is_kept_out_of_events_and_errors_by_default(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    events: list[AttemptEvent] = []
+    client, script, _ = make_client([httpx.ConnectError("down")], events=events, max_attempts=2)
+    with caplog.at_level(logging.DEBUG, logger="resilab"):
+        async with client:
+            with pytest.raises(RetriesExhausted) as info:
+                await client.get("/thing?api_key=s3cret&page=2")
+    assert script.requests[0].url.query == b"api_key=s3cret&page=2"  # still sent
+    assert all(e.url == "http://test/thing" for e in events)
+    assert "s3cret" not in str(info.value)
+    assert not any("s3cret" in r.getMessage() for r in caplog.records)
+
+
+async def test_log_query_opt_in_keeps_the_full_url() -> None:
+    events: list[AttemptEvent] = []
+    client, _, _ = make_client([200], events=events)
+    client.log_query = True
+    async with client:
+        await client.get("/thing?page=2")
+    assert events[0].url == "http://test/thing?page=2"
