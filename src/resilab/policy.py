@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import random
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Set
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -53,9 +53,10 @@ class RetryPolicy:
     max_delay: float = 5.0
     multiplier: float = 2.0
     jitter: Jitter = "full"
-    retry_statuses: frozenset[int] = DEFAULT_RETRY_STATUSES
-    retry_exceptions: tuple[type[BaseException], ...] = DEFAULT_RETRY_EXCEPTIONS
-    idempotent_methods: frozenset[str] = DEFAULT_IDEMPOTENT_METHODS
+    # Any set or iterable is accepted; __post_init__ stores frozensets / a tuple.
+    retry_statuses: Set[int] = DEFAULT_RETRY_STATUSES
+    retry_exceptions: Iterable[type[BaseException]] = DEFAULT_RETRY_EXCEPTIONS
+    idempotent_methods: Set[str] = DEFAULT_IDEMPOTENT_METHODS
     respect_retry_after: bool = True
     max_retry_after: float = 30.0
     rng: random.Random = field(default_factory=random.Random, compare=False, repr=False)
@@ -101,7 +102,7 @@ class RetryPolicy:
         return status_code in self.retry_statuses
 
     def is_retryable_exception(self, exc: BaseException) -> bool:
-        return isinstance(exc, self.retry_exceptions)
+        return isinstance(exc, tuple(self.retry_exceptions))
 
     def is_method_retryable(self, method: str, headers: Mapping[str, str] | httpx.Headers) -> bool:
         """Whether a request may safely be sent more than once.
