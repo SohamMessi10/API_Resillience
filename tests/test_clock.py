@@ -51,3 +51,17 @@ async def test_real_clock_is_monotonic_and_sleeps() -> None:
 def test_both_clocks_satisfy_protocol() -> None:
     assert isinstance(RealClock(), Clock)
     assert isinstance(FakeClock(), Clock)
+
+
+async def test_real_clock_timeout_raises_on_expiry() -> None:
+    clock = RealClock()
+    with pytest.raises(TimeoutError):
+        async with clock.timeout(0.01):
+            await clock.sleep(1)
+
+
+async def test_fake_clock_timeout_is_a_no_op() -> None:
+    clock = FakeClock()
+    async with clock.timeout(0.0):
+        await clock.sleep(5)
+    assert clock.now() == 5

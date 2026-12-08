@@ -9,7 +9,9 @@ asserted exactly without the test suite ever sleeping for real.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
+from contextlib import AbstractAsyncContextManager
 from typing import Protocol, runtime_checkable
 
 
@@ -23,6 +25,10 @@ class Clock(Protocol):
         """Wait for ``seconds`` (non-positive values return immediately)."""
         ...
 
+    def timeout(self, seconds: float) -> AbstractAsyncContextManager[object]:
+        """Bound the awaited block to ``seconds``; raise ``TimeoutError`` on expiry."""
+        ...
+
 
 class RealClock:
     """Wall-clock implementation backed by ``time.monotonic`` and ``asyncio.sleep``."""
@@ -32,6 +38,9 @@ class RealClock:
 
     async def sleep(self, seconds: float) -> None:
         await asyncio.sleep(max(0.0, seconds))
+
+    def timeout(self, seconds: float) -> AbstractAsyncContextManager[object]:
+        return asyncio.timeout(max(0.0, seconds))
 
 
 class FakeClock:
@@ -59,3 +68,8 @@ class FakeClock:
         self.sleeps.append(seconds)
         self._now += seconds
         await asyncio.sleep(0)
+
+    def timeout(self, seconds: float) -> AbstractAsyncContextManager[object]:
+        # Fake time only moves when something sleeps on this clock, so there is
+        # nothing to preempt. Tests simulate slow attempts in the transport.
+        return contextlib.nullcontext()
