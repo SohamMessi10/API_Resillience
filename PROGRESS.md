@@ -40,11 +40,12 @@ COMPLETED:
 - TokenBucket.acquire: max_wait now bounds the time queued for the lock as well as the refill sleep (bug found by the open-loop run). VERIFIED (regression tests fail before the fix, pass after)
 - Slow-failure outage run (`--outage-mode slow --slow-delay 1.0`, closed loop, 3 repeats, 8 configs incl. a 0.25 s attempt-timeout breaker), published in experiments/results/slow_outage/. VERIFIED (2026-12-08 06:25 UTC)
 - CircuitBreaker failure-rate rule (`failure_rate_threshold`, `minimum_calls`, `window`), also on HostCircuitBreakers. VERIFIED (unit tests, a reference-model property test checked by mutation, and a client-level test against an intermittently failing server)
+- Intermittent outages (`failure_rate` on /admin/outage, `--outage-failure-rate`) and a resilient+rate-breaker config; 60% run published in experiments/results/intermittent_outage/. VERIFIED (2026-12-08 06:41 UTC)
 - Mock server buckets requests by arrival time, not completion (bug found by the first slow-outage run). VERIFIED (regression test fails before the fix, pass after)
 
 NEXT:
 - Soham: review and merge PRs #1 -> #10 in order (stacked), with merge commits.
-- Experiment: an intermittent-failure scenario (e.g. 60% 503s) to measure the failure-rate breaker under load. So far it is only unit- and client-tested.
+- Soham: review and merge the stacked PRs in order.
 
 KNOWN BUGS:
 - Fast-outage results (closed and open loop) were produced before the arrival-time fix. Requests there finish within ms, so at most a few requests near a 250 ms bucket edge could move; not re-run.
@@ -78,6 +79,8 @@ DECISIONS + WHY:
 - When an attempt trips the breaker, the client gives up immediately rather than sleeping the backoff first. If that attempt was also the last one allowed, RetriesExhausted wins.
 - Retry budget is checked last before a retry, so a retry refused by the deadline or breaker never spends budget.
 - Hardening pass (PRs #6-#8): strict mypy in CI; py.typed shipped; Hypothesis property tests; ASCII-only Retry-After digits (crash found by Hypothesis); rate-limit waits that would use the whole deadline are refused before sleeping; responses inside DeadlineExceeded/CircuitOpen carry history; query strings dropped from events/logs by default (log_query=True opts in); mock-server timeline capped.
+- Finding: under 60% random failures the rate breaker cut outage load most but failed 1,240 of 1,780 outage-time calls, while plain retries lost 33 of 859. The consecutive-count breaker also tripped (random failures do line up). Reported as is.
+- Decision: experiment chart panels share one colour; every panel is titled, so per-panel colours encoded nothing and capped the chart at 8 configs.
 - Decision: no slow-call breaker rule for now. A breaker learns an attempt was slow only when it ends, so it would trip no sooner than the failure count did; a short per-attempt timeout does (measured).
 - Finding: the retry budget raised outage load in the closed loop (1,691 vs 1,136 requests) and lowered it in the open loop (2,627 vs 3,829). Both reported as measured.
 - Shed open-loop calls count as failed logical calls but are left out of the retry-amplification denominator, because they never reached the server.
