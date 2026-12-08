@@ -37,7 +37,15 @@ from typing import Any
 
 import httpx
 
-from resilab import ResilabError, ResilientClient, RetryPolicy, TokenBucket, attempt_history
+from resilab import (
+    CircuitBreaker,
+    ResilabError,
+    ResilientClient,
+    RetryBudget,
+    RetryPolicy,
+    TokenBucket,
+    attempt_history,
+)
 
 RESULTS_DIR = Path(__file__).parent / "results"
 BUCKET_MS = 250
@@ -51,6 +59,8 @@ class ClientConfig:
     attempt_timeout: float
     deadline: float | None
     bucket: tuple[float, float] | None  # (rate per second, capacity) per client
+    breaker: tuple[int, float] | None = None  # (failure_threshold, recovery_timeout)
+    budget: tuple[float, int] | None = None  # (ratio, min_retries) over a 10 s window
 
 
 CONFIGS: list[ClientConfig] = [
@@ -90,6 +100,24 @@ CONFIGS: list[ClientConfig] = [
         attempt_timeout=2.0,
         deadline=2.0,
         bucket=(15.0, 5.0),
+    ),
+    ClientConfig(
+        name="resilient+breaker",
+        description="resilient + circuit breaker per client (opens after 5 failures, 1 s cool-off)",
+        policy=lambda rng: RetryPolicy(max_attempts=6, base_delay=0.1, jitter="full", rng=rng),
+        attempt_timeout=2.0,
+        deadline=2.0,
+        bucket=(15.0, 5.0),
+        breaker=(5, 1.0),
+    ),
+    ClientConfig(
+        name="resilient+budget",
+        description="resilient + retry budget per client (20% of calls + 3, 10 s window)",
+        policy=lambda rng: RetryPolicy(max_attempts=6, base_delay=0.1, jitter="full", rng=rng),
+        attempt_timeout=2.0,
+        deadline=2.0,
+        bucket=(15.0, 5.0),
+        budget=(0.2, 3),
     ),
 ]
 
@@ -169,6 +197,8 @@ async def worker(
         attempt_timeout=cfg.attempt_timeout,
         deadline=cfg.deadline,
         rate_limiter=limiter,
+        circuit_breaker=CircuitBreaker(*cfg.breaker) if cfg.breaker else None,
+        retry_budget=RetryBudget(*cfg.budget) if cfg.budget else None,
     ) as client:
         # Building an httpx client is not free (SSL context); do it before the
         # clock starts so setup cost does not show up as missing load.
@@ -428,8 +458,8 @@ def plot(meta: dict[str, Any], runs: dict[str, list[dict[str, Any]]], path: Path
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    # Reference palette (dataviz skill), categorical slots 1-4 in fixed order.
-    colors = ["#257de0", "#f47230", "#00b894", "#f2a600"]
+    # Reference palette (dataviz skill), categorical slots 1-6 in fixed order.
+    colors = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17"]
     text, text2, grid, shade = "#191919", "#666666", "#e5e5e5", "#efefef"
 
     names = list(runs)
