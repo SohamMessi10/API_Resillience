@@ -91,11 +91,17 @@ class ServerState:
         self.lost_responses: Counter[str] = Counter()
         self.limiter = TokenBucket(self.limited_rate, self.limited_capacity, clock=self.clock)
 
-    def record(self, status: int) -> None:
+    def record(self, status: int, arrived_at: float) -> None:
+        """Count a finished request in the bucket of its *arrival* time.
+
+        A request held by a slow outage (or /slow) completes later than it
+        arrived; stamping it at completion would shift load out of the window
+        that caused it.
+        """
         self.by_status[status] += 1
         if len(self.timeline) == self.max_timeline:
             self.timeline_dropped += 1
-        self.timeline.append((self.clock.now() - self.started_at, status))
+        self.timeline.append((arrived_at - self.started_at, status))
 
     def in_outage(self) -> bool:
         if self.outage is None:
@@ -147,13 +153,14 @@ def create_app(
     ) -> Response:
         if request.url.path.startswith(ADMIN_PREFIX):
             return await call_next(request)
+        arrived_at = state.clock.now()
         if state.in_outage():
             if state.outage_delay > 0:
                 await state.clock.sleep(state.outage_delay)
             response: Response = JSONResponse({"error": "outage"}, status_code=503)
         else:
             response = await call_next(request)
-        state.record(response.status_code)
+        state.record(response.status_code, arrived_at)
         return response
 
     @app.get("/ok")
