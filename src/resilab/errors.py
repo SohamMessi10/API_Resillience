@@ -44,3 +44,22 @@ class RetriesExhausted(ResilabError):
     ``last_exception`` is also chained as ``__cause__``. Exhaustion on a
     retryable *status* does not raise: the last response is returned instead.
     """
+
+
+class CircuitOpen(ResilabError):
+    """The client's circuit breaker is open, so no request was sent.
+
+    ``retry_in`` is the number of seconds until the breaker will let a probe through.
+    ``history`` holds the attempts made in this call before the circuit opened, if any.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        history: Sequence[AttemptEvent] = (),
+        last_response: httpx.Response | None = None,
+        last_exception: BaseException | None = None,
+        retry_in: float = 0.0,
+    ) -> None:
+        super().__init__(message, history, last_response, last_exception)
+        self.retry_in = retry_in
