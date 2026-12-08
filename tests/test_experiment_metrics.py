@@ -14,6 +14,7 @@ from experiments.outage import (
     outage_line,
     percentile,
     recovery_time,
+    server_caveat,
     write_markdown,
 )
 
@@ -100,3 +101,9 @@ def test_workload_descriptions() -> None:
     text = Workload("open", rate=5, max_in_flight=3).describe()
     assert "Poisson process at 5 calls/s" in text
     assert "at most 3 in flight" in text
+
+
+def test_server_caveat_matches_the_outage_mode() -> None:
+    assert "answering 503 from middleware" in server_caveat({"outage_mode": "fast"})
+    slow = server_caveat({"outage_mode": "slow", "slow_delay_s": 1.0})
+    assert "holds each request 1 s" in slow

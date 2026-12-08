@@ -510,6 +510,19 @@ def outage_line(meta: dict[str, Any]) -> str:
     return "- Outage mode: fast (503 at once)"
 
 
+def server_caveat(meta: dict[str, Any]) -> str:
+    if meta.get("outage_mode") == "slow":
+        return (
+            "- The server is a single uvicorn process. During the outage its middleware holds "
+            f"each request {meta['slow_delay_s']:g} s on an asyncio sleep, then answers 503; "
+            "the held requests cost the server almost no CPU, unlike a real overloaded service."
+        )
+    return (
+        "- The server is a single uvicorn process answering 503 from middleware during the "
+        "outage; a failing real service is usually slower and more expensive per request."
+    )
+
+
 def write_markdown(meta: dict[str, Any], summary: dict[str, Any], path: Path) -> None:
     names = list(summary)
     lines = [
@@ -541,8 +554,7 @@ def write_markdown(meta: dict[str, Any], summary: dict[str, Any], path: Path) ->
         "",
         "- Client and server run on the same machine, so they compete for CPU and there is "
         "no network latency or variance. Absolute numbers are not production numbers.",
-        "- The server is a single uvicorn process answering 503 from middleware during the "
-        "outage; a failing real service is usually slower and more expensive per request.",
+        server_caveat(meta),
         "- Recovery time is measured on client-side completions bucketed at 250 ms.",
         "",
     ]
