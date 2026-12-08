@@ -19,7 +19,7 @@ htmlcov/
 coverage.xml
 
 # Experiment raw output (summaries in experiments/results/ are committed)
-experiments/results/raw/
+experiments/results/**/raw/
 
 # OS
 .DS_Store
