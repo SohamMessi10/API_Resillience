@@ -625,3 +625,14 @@ async def test_rate_limit_wait_that_uses_the_whole_deadline_fails_without_sleepi
             await client.get("/thing", deadline=1.0)
     assert script.calls == 0
     assert clock.sleeps == []  # it used to sleep the full second, then fail
+
+
+async def test_response_inside_deadline_exceeded_carries_history() -> None:
+    client, _, _ = make_client([503], jitter="none", base_delay=1.0)
+    async with client:
+        with pytest.raises(DeadlineExceeded) as info:
+            await client.get("/thing", deadline=0.5)
+    response = info.value.last_response
+    assert response is not None
+    assert attempt_history(response) == info.value.history
+    assert attempt_history(response)[-1].decision == "give_up"

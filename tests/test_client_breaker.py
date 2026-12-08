@@ -195,3 +195,13 @@ async def test_rate_limit_refusal_releases_the_half_open_probe() -> None:
         assert (await client.get("/x")).status_code == 200
     assert script.calls == 2
     assert state(breaker) == "closed"
+
+
+async def test_response_inside_circuit_open_carries_history() -> None:
+    client, _, _, _ = with_breaker([503], threshold=1, max_attempts=3)
+    async with client:
+        with pytest.raises(CircuitOpen) as info:
+            await client.get("/x")
+    response = info.value.last_response
+    assert response is not None
+    assert attempt_history(response) == info.value.history
