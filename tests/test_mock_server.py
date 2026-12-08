@@ -52,7 +52,7 @@ async def test_stats_count_by_status_and_skip_admin(http: httpx.AsyncClient) -> 
     await http.get("/status/503")
     await http.get("/admin/stats")
     stats = (await http.get("/admin/stats")).json()
-    assert stats == {"total": 3, "by_status": {"200": 1, "503": 2}}
+    assert stats == {"total": 3, "by_status": {"200": 1, "503": 2}, "outage_active": False}
 
 
 async def test_reset_clears_stats(http: httpx.AsyncClient) -> None:
@@ -142,3 +142,60 @@ async def test_lost_response_still_creates_the_order(http: httpx.AsyncClient) ->
     r = await http.post("/orders?lose_first_n=1", json={"sku": "x"})
     assert r.status_code == 503
     assert (await http.get("/orders/count")).json() == {"count": 1}
+
+
+async def test_outage_by_duration(http: httpx.AsyncClient, clock: FakeClock) -> None:
+    r = await http.post("/admin/outage", json={"duration_s": 5})
+    assert r.json() == {"starts_in_s": 0.0, "ends_in_s": 5.0}
+    assert (await http.get("/ok")).status_code == 503
+    assert (await http.get("/fail-then-ok?n=0")).status_code == 503
+    assert (await http.get("/admin/stats")).json()["outage_active"] is True
+    clock.advance(5)
+    assert (await http.get("/ok")).status_code == 200
+    assert (await http.get("/admin/stats")).json()["by_status"] == {"200": 1, "503": 2}
+
+
+async def test_outage_until_epoch_and_delayed_start(clock: FakeClock) -> None:
+    app = create_app(clock=clock, wall_time=lambda: 1_000.0)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://m") as c:
+        r = await c.post("/admin/outage", json={"until_epoch_ms": 1_004_000, "start_in_s": 1})
+        assert r.json() == {"starts_in_s": 1.0, "ends_in_s": 4.0}
+        assert (await c.get("/ok")).status_code == 200
+        clock.advance(1)
+        assert (await c.get("/ok")).status_code == 503
+        clock.advance(3)
+        assert (await c.get("/ok")).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"duration_s": 1, "until_epoch_ms": 5},
+        {"duration_s": -1},
+        {"duration_s": 1, "start_in_s": -1},
+    ],
+)
+async def test_outage_rejects_bad_bodies(http: httpx.AsyncClient, body: dict) -> None:
+    assert (await http.post("/admin/outage", json=body)).status_code == 422
+
+
+async def test_reset_ends_outage(http: httpx.AsyncClient) -> None:
+    await http.post("/admin/outage", json={"duration_s": 60})
+    await http.post("/admin/reset")
+    assert (await http.get("/ok")).status_code == 200
+
+
+async def test_timeline_buckets_requests(http: httpx.AsyncClient, clock: FakeClock) -> None:
+    await http.get("/ok")
+    await http.get("/status/503")
+    clock.advance(0.6)
+    await http.get("/ok")
+    body = (await http.get("/admin/timeline", params={"bucket_ms": 250})).json()
+    assert body["bucket_ms"] == 250
+    assert body["buckets"] == [
+        {"t": 0.0, "total": 2, "by_status": {"200": 1, "503": 1}},
+        {"t": 0.25, "total": 0, "by_status": {}},
+        {"t": 0.5, "total": 1, "by_status": {"200": 1}},
+    ]
+    assert (await http.get("/admin/timeline", params={"bucket_ms": 0})).status_code == 400

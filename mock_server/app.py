@@ -20,11 +20,32 @@ from typing import Any
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, model_validator
 
 from resilab.clock import Clock, RealClock
 from resilab.ratelimit import TokenBucket
 
 ADMIN_PREFIX = "/admin"
+
+
+class OutageRequest(BaseModel):
+    """Start an outage. Give exactly one of ``until_epoch_ms`` or ``duration_s``.
+
+    ``start_in_s`` delays the start, so a run can schedule its outage window
+    precisely on the server's clock instead of racing a later admin call.
+    """
+
+    until_epoch_ms: float | None = None
+    duration_s: float | None = None
+    start_in_s: float = 0.0
+
+    @model_validator(mode="after")
+    def _one_end(self) -> OutageRequest:
+        if (self.until_epoch_ms is None) == (self.duration_s is None):
+            raise ValueError("give exactly one of until_epoch_ms or duration_s")
+        if self.start_in_s < 0 or (self.duration_s is not None and self.duration_s < 0):
+            raise ValueError("times must be >= 0")
+        return self
 
 
 class ServerState:
@@ -52,6 +73,7 @@ class ServerState:
         self.rng = random.Random(self.seed)
         self.flaky_rngs: dict[int, random.Random] = {}
         self.fail_counts: Counter[str] = Counter()
+        self.outage: tuple[float, float] | None = None  # [start, end) on self.clock
         self.orders: dict[int, dict[str, Any]] = {}
         self.idempotency: dict[str, tuple[bytes, int]] = {}
         self.lost_responses: Counter[str] = Counter()
@@ -61,11 +83,33 @@ class ServerState:
         self.by_status[status] += 1
         self.timeline.append((self.clock.now() - self.started_at, status))
 
+    def in_outage(self) -> bool:
+        if self.outage is None:
+            return False
+        start, end = self.outage
+        return start <= self.clock.now() < end
+
     def stats(self) -> dict[str, Any]:
         return {
             "total": sum(self.by_status.values()),
             "by_status": {str(k): v for k, v in sorted(self.by_status.items())},
+            "outage_active": self.in_outage(),
         }
+
+    def timeline_buckets(self, bucket_s: float) -> list[dict[str, Any]]:
+        buckets: dict[int, Counter[int]] = {}
+        for t, status in self.timeline:
+            buckets.setdefault(int(t // bucket_s), Counter())[status] += 1
+        if not buckets:
+            return []
+        return [
+            {
+                "t": round(i * bucket_s, 6),
+                "total": sum(buckets.get(i, Counter()).values()),
+                "by_status": {str(k): v for k, v in sorted(buckets.get(i, Counter()).items())},
+            }
+            for i in range(max(buckets) + 1)
+        ]
 
 
 def create_app(
@@ -85,7 +129,10 @@ def create_app(
     ) -> Response:
         if request.url.path.startswith(ADMIN_PREFIX):
             return await call_next(request)
-        response = await call_next(request)
+        if state.in_outage():
+            response: Response = JSONResponse({"error": "outage"}, status_code=503)
+        else:
+            response = await call_next(request)
         state.record(response.status_code)
         return response
 
@@ -181,6 +228,28 @@ def create_app(
     @app.get("/admin/stats")
     async def stats() -> dict[str, Any]:
         return state.stats()
+
+    @app.get("/admin/timeline")
+    async def timeline(bucket_ms: int = 250) -> Response:
+        """Requests received per time bucket since the last reset."""
+        if bucket_ms <= 0:
+            return JSONResponse({"error": "bucket_ms must be > 0"}, status_code=400)
+        return JSONResponse(
+            {"bucket_ms": bucket_ms, "buckets": state.timeline_buckets(bucket_ms / 1000)}
+        )
+
+    @app.post("/admin/outage")
+    async def outage(body: OutageRequest) -> dict[str, float]:
+        """Every non-admin endpoint returns 503 during the window."""
+        now = state.clock.now()
+        start = now + body.start_in_s
+        if body.duration_s is not None:
+            end = start + body.duration_s
+        else:
+            assert body.until_epoch_ms is not None
+            end = now + (body.until_epoch_ms / 1000 - state.wall_time())
+        state.outage = (start, end)
+        return {"starts_in_s": start - now, "ends_in_s": end - now}
 
     @app.post("/admin/reset")
     async def reset() -> dict[str, str]:

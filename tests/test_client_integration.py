@@ -14,7 +14,7 @@ import pytest
 from fastapi import FastAPI
 
 from mock_server import create_app
-from resilab import FakeClock, ResilientClient, RetryPolicy, attempt_history
+from resilab import DeadlineExceeded, FakeClock, ResilientClient, RetryPolicy, attempt_history
 
 
 @pytest.fixture
@@ -129,3 +129,44 @@ async def test_blindly_retrying_post_without_key_duplicates_the_order(
         response = await client.post("/orders?lose_first_n=1", json={"sku": "book"})
         assert response.status_code == 201
         assert await order_count(client) == 2
+
+
+# 18. Outage window.
+async def test_outage_fails_cleanly_within_deadline_then_recovers(clock: FakeClock) -> None:
+    app = create_app(clock=clock)
+    async with ResilientClient(
+        policy=RetryPolicy(max_attempts=20, base_delay=0.2, max_delay=2.0, rng=random.Random(1)),
+        clock=clock,
+        deadline=3.0,
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://mock",
+    ) as client:
+        await client.post("/admin/outage", json={"duration_s": 10})
+
+        started = clock.now()
+        with pytest.raises(DeadlineExceeded) as info:
+            await client.get("/ok")
+        assert clock.now() - started <= 3.0
+        assert all(e.status == 503 for e in info.value.history)
+        assert info.value.last_response.status_code == 503
+
+        clock.advance(10 - clock.now())
+        response = await client.get("/ok")
+        assert response.status_code == 200
+        assert len(attempt_history(response)) == 1
+
+
+async def test_request_spanning_the_end_of_an_outage_recovers(clock: FakeClock) -> None:
+    app = create_app(clock=clock)
+    async with ResilientClient(
+        policy=RetryPolicy(max_attempts=50, base_delay=0.5, max_delay=1.0, rng=random.Random(2)),
+        clock=clock,
+        deadline=10.0,
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://mock",
+    ) as client:
+        await client.post("/admin/outage", json={"duration_s": 4})
+        response = await client.get("/ok")
+    assert response.status_code == 200
+    assert 4.0 <= clock.now() <= 10.0
+    assert attempt_history(response)[-1].decision == "success"
