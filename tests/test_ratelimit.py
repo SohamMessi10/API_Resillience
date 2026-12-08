@@ -106,4 +106,18 @@ async def test_max_wait_exceeded_takes_nothing_and_does_not_sleep() -> None:
         await bucket.acquire(max_wait=0.5)
     assert clock.sleeps == []
     assert bucket.wait_time() == pytest.approx(1.0)
-    assert await bucket.acquire(max_wait=1.0) == pytest.approx(1.0)
+    assert await bucket.acquire(max_wait=1.5) == pytest.approx(1.0)
+
+
+async def test_max_wait_equal_to_required_wait_is_refused() -> None:
+    clock = FakeClock()
+    bucket = TokenBucket(rate=1, capacity=1, clock=clock)
+    await bucket.acquire()
+    with pytest.raises(TimeoutError):
+        await bucket.acquire(max_wait=1.0)
+    assert clock.sleeps == []
+
+
+async def test_max_wait_zero_is_fine_when_no_wait_is_needed() -> None:
+    bucket = TokenBucket(rate=1, capacity=1, clock=FakeClock())
+    assert await bucket.acquire(max_wait=0.0) == 0.0

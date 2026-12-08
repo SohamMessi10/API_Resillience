@@ -71,15 +71,16 @@ class TokenBucket:
     async def acquire(self, n: float = 1, max_wait: float | None = None) -> float:
         """Wait for and take ``n`` tokens. Returns the seconds spent waiting.
 
-        If ``max_wait`` is given and the required wait is longer, nothing is
-        taken, nothing is slept, and :class:`TimeoutError` is raised. The
-        client uses this so a request never sleeps past its deadline only to
-        fail afterwards.
+        If ``max_wait`` is given and the required wait would use all of it
+        (``wait >= max_wait``, unless no wait is needed), nothing is taken,
+        nothing is slept, and :class:`TimeoutError` is raised. The client
+        passes its remaining deadline here: a wait that consumes the whole
+        budget would only leave it to fail with no time to send the request.
         """
         self._check(n)
         async with self._lock:
             wait = self.wait_time(n)
-            if max_wait is not None and wait > max_wait:
+            if max_wait is not None and wait > 0 and wait >= max_wait:
                 raise TimeoutError(f"token wait {wait:.3f}s exceeds max_wait {max_wait:.3f}s")
             if wait > 0:
                 await self._clock.sleep(wait)

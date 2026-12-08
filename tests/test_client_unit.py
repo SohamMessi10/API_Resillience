@@ -614,13 +614,14 @@ async def test_deadline_detected_for_clocks_without_expired() -> None:
             await client.get("/thing", deadline=1.0)
 
 
-async def test_rate_limit_wait_that_uses_the_whole_deadline_raises() -> None:
+async def test_rate_limit_wait_that_uses_the_whole_deadline_fails_without_sleeping() -> None:
     clock = FakeClock()
     bucket = TokenBucket(rate=1, capacity=1, clock=clock)
     await bucket.acquire()  # next token in exactly 1 s
     client, script, _ = make_client([200], clock=clock)
     client.rate_limiter = bucket
     async with client:
-        with pytest.raises(DeadlineExceeded, match="no time left after rate-limit wait"):
+        with pytest.raises(DeadlineExceeded, match="rate-limit wait exceeds"):
             await client.get("/thing", deadline=1.0)
     assert script.calls == 0
+    assert clock.sleeps == []  # it used to sleep the full second, then fail
