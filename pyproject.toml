@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "resilab"
+version = "0.1.0"
+description = "Resilient async HTTP client: deadlines, jittered retries, idempotency-safe retry rules, Retry-After and a token bucket, on top of httpx."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+authors = [{ name = "Soham" }]
+dependencies = ["httpx==0.29.0"]
+
+[project.optional-dependencies]
+server = ["fastapi==0.165.2", "uvicorn==0.56.0"]
+experiment = ["fastapi==0.165.2", "uvicorn==0.56.0", "matplotlib==3.11.2"]
+dev = [
+    "fastapi==0.165.2",
+    "uvicorn==0.56.0",
+    "matplotlib==3.11.2",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "pytest-cov==7.1.0",
+    "ruff==0.17.6",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
+
+[tool.coverage.run]
+source = ["resilab", "mock_server"]
+branch = true
