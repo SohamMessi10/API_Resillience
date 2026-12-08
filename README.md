@@ -219,7 +219,7 @@ Current suite: **434 tests, all passing in about 1-2 s** (`pytest -q`, Python 3.
 - The experiment runs client and server on one machine over localhost, so there is no network variance and the two share CPU (see caveats above).
 - The deadline is enforced by the event loop, so a busy loop can overshoot it by a few ms (up to 46 ms observed in the experiment).
 - `AttemptEvent.url`, DEBUG logs and exception messages drop the query string by default (`log_query=True` keeps it). Headers and bodies are never logged, but the path is, so do not put secrets in URL paths.
-- The mock server is a local test tool: its `/admin/*` endpoints are unauthenticated and its in-memory state grows with every request until `/admin/reset`. Bind it to localhost only.
+- The mock server is a local test tool: its `/admin/*` endpoints are unauthenticated. The request timeline is capped (`max_timeline`, default 1,000,000 entries, with drops counted), but orders and idempotency keys stay in memory until `/admin/reset`. Bind it to localhost only.
 - `Retry-After` HTTP-dates are compared with the local wall clock, so clock skew between client and server shifts the wait.
 
 ## Future work

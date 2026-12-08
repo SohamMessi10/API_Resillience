@@ -52,7 +52,12 @@ async def test_stats_count_by_status_and_skip_admin(http: httpx.AsyncClient) -> 
     await http.get("/status/503")
     await http.get("/admin/stats")
     stats = (await http.get("/admin/stats")).json()
-    assert stats == {"total": 3, "by_status": {"200": 1, "503": 2}, "outage_active": False}
+    assert stats == {
+        "total": 3,
+        "by_status": {"200": 1, "503": 2},
+        "outage_active": False,
+        "timeline_dropped": 0,
+    }
 
 
 async def test_reset_clears_stats(http: httpx.AsyncClient) -> None:
@@ -199,3 +204,16 @@ async def test_timeline_buckets_requests(http: httpx.AsyncClient, clock: FakeClo
         {"t": 0.5, "total": 1, "by_status": {"200": 1}},
     ]
     assert (await http.get("/admin/timeline", params={"bucket_ms": 0})).status_code == 400
+
+
+async def test_timeline_is_bounded_and_counts_drops(clock: FakeClock) -> None:
+    app = create_app(clock=clock, max_timeline=3)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://m") as c:
+        for _ in range(5):
+            await c.get("/ok")
+            clock.advance(1.0)
+        stats = (await c.get("/admin/stats")).json()
+        buckets = (await c.get("/admin/timeline", params={"bucket_ms": 1000})).json()["buckets"]
+    assert stats["total"] == 5  # totals are exact
+    assert stats["timeline_dropped"] == 2
+    assert [b["total"] for b in buckets] == [0, 0, 1, 1, 1]  # only the newest 3 kept
