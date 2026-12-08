@@ -31,6 +31,8 @@ COMPLETED:
 - examples/quickstart.py. VERIFIED (run against uvicorn on localhost)
 - Outage experiment (`python -m experiments.outage`): uvicorn subprocess, 50 clients, 4 configs, 3 repeats. VERIFIED (ran 2026-12-08; results committed in experiments/results/)
 - README with design decisions and measured results; usage snippet run against the mock server. VERIFIED
+- Self-audit: documented URL/query-string logging and unauthenticated in-memory mock-server admin endpoints as limitations. VERIFIED (docs)
+- docs/portfolio.md: resume bullets, LinkedIn text, interview points, demo script; numbers only from the committed experiment run. VERIFIED against results.md
 
 NEXT:
 - Soham: decide whether to push to GitHub (pushing was blocked in this session pending approval). Then confirm CI passes.
@@ -40,6 +42,8 @@ KNOWN BUGS:
 - Deadline overshoot under event-loop load: in the experiment, the slowest call under a 2.000 s deadline took up to 2.046 s (50 clients + server on 4 CPUs). Inherent to cooperative scheduling; documented, not fixed.
 
 TECHNICAL DEBT:
+- Mock server keeps the per-request timeline and orders in memory until /admin/reset.
+- Coverage gaps: a few defensive branches in client.py (e.g. the unreachable loop-exit assertion).
 - Retried requests are rebuilt from the original kwargs each attempt; streaming (generator) bodies cannot be replayed and are not supported for retries.
 - A retryable response that ends in DeadlineExceeded is attached to the exception but does not carry the history extension.
 
@@ -74,6 +78,7 @@ COMMANDS VERIFIED:
 - `uvicorn mock_server.app:app --port 8000` + `python examples/quickstart.py`: ran, outputs 200 after 3 attempts and 1 order
 - `python -m experiments.outage --repeats 3`: completed in about 5 min (2026-12-08 04:43 UTC)
 - `pytest -q`: 399 passed; `pytest --cov`: 97% line+branch over resilab + mock_server (Tier 3)
+- Fresh-clone check (git clone of the local repo into a temp dir, new Python 3.12 venv, `pip install -e ".[dev]"`, `ruff check .`, `ruff format --check .`, `pytest -q`): VERIFIED, 399 passed (2026-12-08). Not yet verified from a GitHub clone: nothing has been pushed.
 - `pytest --cov`: 97% line+branch coverage of src/resilab (Tier 1)
 
 LAST VERIFIED WORKING STATE: see `git log -1` on this commit (Tier 3 complete, 2026-12-08)
