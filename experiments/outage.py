@@ -178,6 +178,22 @@ def run_server(port: int) -> Iterator[str]:
 # --------------------------------------------------------------------------- workload
 
 
+async def one_call(client: ResilientClient, t0: float) -> CallRecord:
+    """Make one logical GET /ok call and record how it ended."""
+    start = time.monotonic()
+    try:
+        response = await client.get("/ok")
+        ok = response.status_code == 200
+        attempts = len(attempt_history(response))
+        outcome = str(response.status_code)
+    except ResilabError as exc:
+        ok, attempts, outcome = False, exc.attempts, type(exc).__name__
+    except httpx.HTTPError as exc:
+        ok, attempts, outcome = False, 1, type(exc).__name__
+    end = time.monotonic()
+    return CallRecord(start - t0, end - t0, ok, attempts, outcome)
+
+
 async def worker(
     index: int,
     cfg: ClientConfig,
@@ -208,18 +224,7 @@ async def worker(
         t0 = clock_start[0]
         await asyncio.sleep(rng.uniform(0, 0.1))  # clients do not start in lockstep
         while time.monotonic() - t0 < duration:
-            start = time.monotonic()
-            try:
-                response = await client.get("/ok")
-                ok = response.status_code == 200
-                attempts = len(attempt_history(response))
-                outcome = str(response.status_code)
-            except ResilabError as exc:
-                ok, attempts, outcome = False, exc.attempts, type(exc).__name__
-            except httpx.HTTPError as exc:
-                ok, attempts, outcome = False, 1, type(exc).__name__
-            end = time.monotonic()
-            records.append(CallRecord(start - t0, end - t0, ok, attempts, outcome))
+            records.append(await one_call(client, t0))
             await asyncio.sleep(rng.uniform(0.08, 0.12))  # think time between calls
 
 
