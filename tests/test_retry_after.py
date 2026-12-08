@@ -58,6 +58,9 @@ def test_http_date_rfc_example_format() -> None:
         "-",
         "1_000",
         "Wed, 99 Foo 2015 07:28:00 GMT",
+        "\u00b9",  # superscript one: isdigit() is True, float() raises: used to crash the parser
+        "\u0663",  # Arabic-Indic three: isdigit() is True and float() reads it as 3
+        "\uff11\uff12",  # full-width "12"
     ],
 )
 def test_garbage_is_none(value: str | None) -> None:
