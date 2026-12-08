@@ -217,3 +217,29 @@ async def test_timeline_is_bounded_and_counts_drops(clock: FakeClock) -> None:
     assert stats["total"] == 5  # totals are exact
     assert stats["timeline_dropped"] == 2
     assert [b["total"] for b in buckets] == [0, 0, 1, 1, 1]  # only the newest 3 kept
+
+
+async def test_slow_outage_holds_requests_before_failing(
+    http: httpx.AsyncClient, clock: FakeClock
+) -> None:
+    await http.post("/admin/outage", json={"duration_s": 5, "mode": "slow", "slow_delay_s": 1.5})
+    r = await http.get("/ok")
+    assert r.status_code == 503
+    assert clock.sleeps == [1.5]
+    clock.advance(5)
+    assert (await http.get("/ok")).status_code == 200
+    assert clock.sleeps == [1.5]  # no delay once the outage is over
+
+
+async def test_fast_outage_after_slow_one_has_no_delay(
+    http: httpx.AsyncClient, clock: FakeClock
+) -> None:
+    await http.post("/admin/outage", json={"duration_s": 5, "mode": "slow"})
+    await http.post("/admin/outage", json={"duration_s": 5})
+    await http.get("/ok")
+    assert clock.sleeps == []
+
+
+async def test_outage_rejects_negative_slow_delay(http: httpx.AsyncClient) -> None:
+    body = {"duration_s": 5, "mode": "slow", "slow_delay_s": -1}
+    assert (await http.post("/admin/outage", json=body)).status_code == 422

@@ -119,7 +119,43 @@ CONFIGS: list[ClientConfig] = [
         bucket=(15.0, 5.0),
         budget=(0.2, 3),
     ),
+    ClientConfig(
+        name="resilient+breaker+budget",
+        description="resilient + the breaker and the retry budget above, together",
+        policy=lambda rng: RetryPolicy(max_attempts=6, base_delay=0.1, jitter="full", rng=rng),
+        attempt_timeout=2.0,
+        deadline=2.0,
+        bucket=(15.0, 5.0),
+        breaker=(5, 1.0),
+        budget=(0.2, 3),
+    ),
 ]
+
+
+@dataclass(frozen=True)
+class Workload:
+    """How each simulated client issues logical calls.
+
+    closed: one call at a time, 80-120 ms think time after each (a call that
+        fails fast just means the next one starts sooner).
+    open: calls arrive as a Poisson process at ``rate`` per second regardless
+        of how earlier calls are doing, like independent users. A client with
+        ``max_in_flight`` calls outstanding sheds new arrivals (recorded with
+        outcome "shed", never sent).
+    """
+
+    kind: str = "closed"
+    rate: float = 8.0
+    max_in_flight: int = 20
+
+    def describe(self) -> str:
+        if self.kind == "open":
+            return (
+                f"open loop: each client issues GET /ok as a Poisson process at "
+                f"{self.rate:g} calls/s, at most {self.max_in_flight} in flight "
+                f"(arrivals beyond that are shed)."
+            )
+        return "closed loop: each client loops GET /ok with 80-120 ms think time between calls."
 
 
 @dataclass(frozen=True)
@@ -178,6 +214,22 @@ def run_server(port: int) -> Iterator[str]:
 # --------------------------------------------------------------------------- workload
 
 
+async def one_call(client: ResilientClient, t0: float) -> CallRecord:
+    """Make one logical GET /ok call and record how it ended."""
+    start = time.monotonic()
+    try:
+        response = await client.get("/ok")
+        ok = response.status_code == 200
+        attempts = len(attempt_history(response))
+        outcome = str(response.status_code)
+    except ResilabError as exc:
+        ok, attempts, outcome = False, exc.attempts, type(exc).__name__
+    except httpx.HTTPError as exc:
+        ok, attempts, outcome = False, 1, type(exc).__name__
+    end = time.monotonic()
+    return CallRecord(start - t0, end - t0, ok, attempts, outcome)
+
+
 async def worker(
     index: int,
     cfg: ClientConfig,
@@ -188,6 +240,7 @@ async def worker(
     duration: float,
     seed: int,
     records: list[CallRecord],
+    workload: Workload,
 ) -> None:
     rng = random.Random(seed * 100_003 + index)
     policy = cfg.policy(random.Random(rng.random()))
@@ -207,20 +260,42 @@ async def worker(
         await go.wait()
         t0 = clock_start[0]
         await asyncio.sleep(rng.uniform(0, 0.1))  # clients do not start in lockstep
+        if workload.kind == "open":
+            await open_loop(client, t0, duration, rng, records, workload)
+            return
         while time.monotonic() - t0 < duration:
-            start = time.monotonic()
-            try:
-                response = await client.get("/ok")
-                ok = response.status_code == 200
-                attempts = len(attempt_history(response))
-                outcome = str(response.status_code)
-            except ResilabError as exc:
-                ok, attempts, outcome = False, exc.attempts, type(exc).__name__
-            except httpx.HTTPError as exc:
-                ok, attempts, outcome = False, 1, type(exc).__name__
-            end = time.monotonic()
-            records.append(CallRecord(start - t0, end - t0, ok, attempts, outcome))
+            records.append(await one_call(client, t0))
             await asyncio.sleep(rng.uniform(0.08, 0.12))  # think time between calls
+
+
+async def open_loop(
+    client: ResilientClient,
+    t0: float,
+    duration: float,
+    rng: random.Random,
+    records: list[CallRecord],
+    workload: Workload,
+) -> None:
+    in_flight: set[asyncio.Task[None]] = set()
+
+    async def call() -> None:
+        records.append(await one_call(client, t0))
+
+    next_at = time.monotonic()
+    while True:
+        next_at += rng.expovariate(workload.rate)
+        if next_at - t0 >= duration:
+            break
+        await asyncio.sleep(max(0.0, next_at - time.monotonic()))
+        if len(in_flight) >= workload.max_in_flight:
+            now = time.monotonic() - t0
+            records.append(CallRecord(now, now, False, 0, "shed"))
+            continue
+        task = asyncio.create_task(call())
+        in_flight.add(task)
+        task.add_done_callback(in_flight.discard)
+    if in_flight:
+        await asyncio.gather(*in_flight)
 
 
 async def run_config(
@@ -230,14 +305,18 @@ async def run_config(
     duration: float,
     outage: tuple[float, float],
     seed: int,
+    outage_mode: str = "fast",
+    slow_delay: float = 1.0,
+    workload: Workload | None = None,
 ) -> dict[str, Any]:
+    workload = workload or Workload()
     async with httpx.AsyncClient(base_url=base_url) as admin:
         records: list[CallRecord] = []
         clock_start: list[float] = []
         built, go = asyncio.Barrier(clients + 1), asyncio.Event()
         tasks = [
             asyncio.create_task(
-                worker(i, cfg, base_url, clock_start, built, go, duration, seed, records)
+                worker(i, cfg, base_url, clock_start, built, go, duration, seed, records, workload)
             )
             for i in range(clients)
         ]
@@ -246,7 +325,12 @@ async def run_config(
         clock_start.append(time.monotonic())
         await admin.post(
             "/admin/outage",
-            json={"start_in_s": outage[0], "duration_s": outage[1] - outage[0]},
+            json={
+                "start_in_s": outage[0],
+                "duration_s": outage[1] - outage[0],
+                "mode": outage_mode,
+                "slow_delay_s": slow_delay,
+            },
         )
         go.set()
         await asyncio.gather(*tasks)
@@ -301,6 +385,7 @@ def summarize(
     wall: float,
 ) -> dict[str, Any]:
     logical = len(records)
+    sent = sum(r.outcome != "shed" for r in records)
     ok = sum(r.ok for r in records)
     latencies = [r.end - r.start for r in records]
     during = [r for r in records if outage[0] <= r.start < outage[1]]
@@ -320,9 +405,11 @@ def summarize(
         "successful_calls": ok,
         "failed_calls": logical - ok,
         "failure_outcomes": outcomes,
+        "shed_calls": outcomes.get("shed", 0),
         "server_requests": stats["total"],
         "server_by_status": stats["by_status"],
-        "retry_amplification": round(stats["total"] / logical, 3) if logical else None,
+        # Shed calls never reached the server, so they are not in the denominator.
+        "retry_amplification": round(stats["total"] / sent, 3) if sent else None,
         "outage_server_requests": sum(outage_buckets),
         "outage_peak_rps": max(outage_buckets, default=0) * (1000 // BUCKET_MS),
         "calls_started_in_outage": len(during),
@@ -371,8 +458,9 @@ METRIC_ROWS = [
     ("logical_calls", "logical calls"),
     ("successful_calls", "successful calls"),
     ("failed_calls", "failed calls"),
+    ("shed_calls", "of those, shed by the in-flight cap (never sent)"),
     ("server_requests", "server requests received"),
-    ("retry_amplification", "retry amplification (server req / logical call)"),
+    ("retry_amplification", "retry amplification (server req / logical call sent)"),
     ("outage_server_requests", "server requests during outage window"),
     ("outage_peak_rps", "peak server req/s during outage (250 ms buckets)"),
     ("latency_p50_s", "latency p50, all calls (ms)"),
@@ -416,6 +504,12 @@ def fmt(key: str, cell: dict[str, Any]) -> str:
     return text
 
 
+def outage_line(meta: dict[str, Any]) -> str:
+    if meta.get("outage_mode") == "slow":
+        return f"- Outage mode: slow (each request held {meta['slow_delay_s']:g} s, then 503)"
+    return "- Outage mode: fast (503 at once)"
+
+
 def write_markdown(meta: dict[str, Any], summary: dict[str, Any], path: Path) -> None:
     names = list(summary)
     lines = [
@@ -428,7 +522,8 @@ def write_markdown(meta: dict[str, Any], summary: dict[str, Any], path: Path) ->
         f"- Clients C={meta['clients']}, duration T={meta['duration_s']} s, outage "
         f"{meta['outage_s'][0]}-{meta['outage_s'][1]} s, seed {meta['seed']}, "
         f"repeats {meta['repeats']}",
-        "- Workload: each client loops GET /ok with 80-120 ms think time between logical calls.",
+        outage_line(meta),
+        "- Workload: " + meta.get("workload_description", Workload().describe()),
         "- Values are the mean over repeats; (min-max) shown when repeats differ.",
         "",
         "| metric | " + " | ".join(names) + " |",
@@ -438,7 +533,8 @@ def write_markdown(meta: dict[str, Any], summary: dict[str, Any], path: Path) ->
         lines.append(f"| {label} | " + " | ".join(fmt(key, summary[n][key]) for n in names) + " |")
     lines += ["", "## Configs", ""]
     for cfg in CONFIGS:
-        lines.append(f"- **{cfg.name}**: {cfg.description}")
+        if cfg.name in summary:
+            lines.append(f"- **{cfg.name}**: {cfg.description}")
     lines += [
         "",
         "## Caveats",
@@ -459,16 +555,24 @@ def plot(meta: dict[str, Any], runs: dict[str, list[dict[str, Any]]], path: Path
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    # Reference palette (dataviz skill), categorical slots 1-6 in fixed order.
-    colors = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17"]
+    # Reference palette (dataviz skill), categorical slots 1-7 in fixed order.
+    colors = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2"]
+    if len(runs) > len(colors):
+        raise ValueError(f"plot supports at most {len(colors)} configs, got {len(runs)}")
     text, text2, grid, shade = "#191919", "#666666", "#e5e5e5", "#efefef"
 
     names = list(runs)
     fig, axes = plt.subplots(
-        len(names), 1, figsize=(9, 2.1 * len(names) + 0.8), sharex=True, sharey=True
+        len(names),
+        1,
+        figsize=(9, 2.1 * len(names) + 0.8),
+        sharex=True,
+        sharey=True,
+        squeeze=False,
     )
+    axes = axes[:, 0]
     ymax = max(b["total"] for rs in runs.values() for b in rs[0]["timeline"]) * 4 * 1.1
-    for ax, name, color in zip(axes, names, colors, strict=False):
+    for ax, name, color in zip(axes, names, colors[: len(names)], strict=True):
         timeline = runs[name][0]["timeline"]
         xs = [b["t"] for b in timeline]
         ys = [b["total"] * (1000 / BUCKET_MS) for b in timeline]
@@ -516,15 +620,24 @@ async def main_async(args: argparse.Namespace) -> None:
     outage = (args.outage_start, args.outage_end)
     selected = [c for c in CONFIGS if not args.only or c.name in args.only]
     runs: dict[str, list[dict[str, Any]]] = {c.name: [] for c in selected}
+    workload = Workload(args.workload, args.rate, args.max_in_flight)
     with run_server(args.port or free_port()) as url:
         for rep in range(args.repeats):
             for cfg in selected:
                 result = await run_config(
-                    cfg, url, args.clients, args.duration, outage, args.seed + rep
+                    cfg,
+                    url,
+                    args.clients,
+                    args.duration,
+                    outage,
+                    args.seed + rep,
+                    outage_mode=args.outage_mode,
+                    slow_delay=args.slow_delay,
+                    workload=workload,
                 )
                 runs[cfg.name].append(result)
                 print(
-                    f"[repeat {rep + 1}/{args.repeats}] {cfg.name:20s} "
+                    f"[repeat {rep + 1}/{args.repeats}] {cfg.name:26s} "
                     f"calls={result['logical_calls']:5d} ok={result['successful_calls']:5d} "
                     f"server={result['server_requests']:6d} "
                     f"amp={result['retry_amplification']:.2f} "
@@ -544,6 +657,12 @@ async def main_async(args: argparse.Namespace) -> None:
         "seed": args.seed,
         "repeats": args.repeats,
         "bucket_ms": BUCKET_MS,
+        "workload": workload.kind,
+        "workload_description": workload.describe(),
+        "rate_per_client": workload.rate if workload.kind == "open" else None,
+        "max_in_flight": workload.max_in_flight if workload.kind == "open" else None,
+        "outage_mode": args.outage_mode,
+        "slow_delay_s": args.slow_delay if args.outage_mode == "slow" else None,
     }
     out = Path(args.out)
     (out / "raw").mkdir(parents=True, exist_ok=True)
@@ -571,7 +690,25 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--only", nargs="*", help="run only these config names")
     parser.add_argument("--out", default=str(RESULTS_DIR))
+    parser.add_argument(
+        "--outage-mode",
+        choices=["fast", "slow"],
+        default="fast",
+        help="fast: 503 at once; slow: hold each request --slow-delay seconds, then 503",
+    )
+    parser.add_argument("--slow-delay", type=float, default=1.0)
+    parser.add_argument("--workload", choices=["closed", "open"], default="closed")
+    parser.add_argument(
+        "--rate", type=float, default=8.0, help="open loop: calls per second per client"
+    )
+    parser.add_argument(
+        "--max-in-flight", type=int, default=20, help="open loop: per-client concurrency cap"
+    )
     args = parser.parse_args()
+    if args.rate <= 0 or args.max_in_flight < 1:
+        parser.error("--rate must be > 0 and --max-in-flight >= 1")
+    if args.slow_delay < 0:
+        parser.error("--slow-delay must be >= 0")
     if not 0 <= args.outage_start < args.outage_end <= args.duration:
         parser.error("need 0 <= outage-start < outage-end <= duration")
     asyncio.run(main_async(args))

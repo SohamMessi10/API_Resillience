@@ -1,10 +1,21 @@
 """Pure metric helpers of the outage experiment (no server, no network)."""
 
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from experiments.outage import METRIC_ROWS, CallRecord, aggregate, fmt, percentile, recovery_time
+from experiments.outage import (
+    METRIC_ROWS,
+    CallRecord,
+    Workload,
+    aggregate,
+    fmt,
+    outage_line,
+    percentile,
+    recovery_time,
+    write_markdown,
+)
 
 
 def test_percentile_interpolates() -> None:
@@ -55,3 +66,37 @@ def test_fmt_units() -> None:
     )
     assert fmt("failed_calls", {"mean": 50.0, "min": 50, "max": 50, "n": 3}) == "50"
     assert fmt("recovery_time_s", {"mean": None, "min": None, "max": None, "n": 0}) == "n/a"
+
+
+def test_outage_line_names_the_mode() -> None:
+    assert outage_line({}) == "- Outage mode: fast (503 at once)"
+    assert outage_line({"outage_mode": "slow", "slow_delay_s": 1.5}) == (
+        "- Outage mode: slow (each request held 1.5 s, then 503)"
+    )
+
+
+def test_markdown_lists_only_the_configs_that_ran(tmp_path: Path) -> None:
+    keys = [key for key, _ in METRIC_ROWS]
+    summary = {"naive": aggregate([dict.fromkeys(keys, 1.0)])}
+    meta: dict[str, Any] = {
+        "command": "python -m experiments.outage --only naive",
+        "date_utc": "2026-01-01 00:00",
+        "machine": {"platform": "p", "cpu": "c", "logical_cpus": 1, "python": "3"},
+        "clients": 1,
+        "duration_s": 1.0,
+        "outage_s": [0.2, 0.4],
+        "seed": 0,
+        "repeats": 1,
+    }
+    path = tmp_path / "results.md"
+    write_markdown(meta, summary, path)
+    text = path.read_text()
+    assert "- **naive**:" in text
+    assert "resilient" not in text
+
+
+def test_workload_descriptions() -> None:
+    assert Workload().describe().startswith("closed loop")
+    text = Workload("open", rate=5, max_in_flight=3).describe()
+    assert "Poisson process at 5 calls/s" in text
+    assert "at most 3 in flight" in text

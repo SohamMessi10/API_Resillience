@@ -121,3 +121,40 @@ async def test_max_wait_equal_to_required_wait_is_refused() -> None:
 async def test_max_wait_zero_is_fine_when_no_wait_is_needed() -> None:
     bucket = TokenBucket(rate=1, capacity=1, clock=FakeClock())
     assert await bucket.acquire(max_wait=0.0) == 0.0
+
+
+# FakeClock advances time inside sleep() before yielding, so a second acquire
+# task would only start after the first one's sleep has already moved the
+# clock. To model a caller queued behind a lock holder, these tests hold the
+# bucket's lock themselves and move the clock while the caller waits on it.
+
+
+async def test_max_wait_counts_time_spent_queued_behind_other_acquirers() -> None:
+    # Found by the open-loop experiment: max_wait used to be compared only
+    # after the lock was taken, so a caller could spend its whole max_wait in
+    # the queue and then sleep the refill on top.
+    clock = FakeClock()
+    bucket = TokenBucket(rate=0.5, capacity=1, clock=clock)
+    await bucket.acquire()  # empty: next token at t=2
+    await bucket._lock.acquire()
+    queued = asyncio.create_task(bucket.acquire(max_wait=1.5))
+    await asyncio.sleep(0)  # queued has started waiting for the lock at t=0
+    clock.advance(1.0)
+    bucket._lock.release()
+    with pytest.raises(TimeoutError):
+        await queued  # 0.5 s of its budget is left; it still needs 1 s of refill
+    assert clock.sleeps == []
+    assert bucket.wait_time() == pytest.approx(1.0)  # took nothing
+
+
+async def test_returned_wait_includes_time_queued_for_the_lock() -> None:
+    clock = FakeClock()
+    bucket = TokenBucket(rate=1, capacity=1, clock=clock)
+    await bucket.acquire()
+    await bucket._lock.acquire()
+    queued = asyncio.create_task(bucket.acquire(max_wait=1.5))
+    await asyncio.sleep(0)
+    clock.advance(1.0)
+    bucket._lock.release()
+    assert await queued == pytest.approx(1.0)  # all of it queued, no refill sleep
+    assert clock.sleeps == []

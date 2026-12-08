@@ -2,7 +2,7 @@
 
 PROJECT: API Resilience Lab
 CURRENT VERSION: 0.1.0
-CURRENT PHASE / STATUS: Tiers 1-4 VERIFIED. Pushed to GitHub as stacked PRs #1-#5 for Soham to review; CI green on #1-#4 (Python 3.11 + 3.12).
+CURRENT PHASE / STATUS: Tiers 1-4 VERIFIED, plus hardening and an open-loop experiment. Pushed to GitHub as stacked PRs #1-#10 for Soham to review. CI green on #1-#9 (Python 3.11 + 3.12).
 
 ARCHITECTURE:
 1. `resilab.ResilientClient` wraps `httpx.AsyncClient` and runs the retry loop.
@@ -36,13 +36,15 @@ COMPLETED:
 - Experiment re-run with 6 configs (adds resilient+breaker, resilient+budget), 3 repeats. VERIFIED (2026-12-08 05:01 UTC)
 - Self-audit: documented URL/query-string logging and unauthenticated in-memory mock-server admin endpoints as limitations. VERIFIED (docs)
 - docs/portfolio.md: resume bullets, LinkedIn text, interview points, demo script; numbers only from the committed experiment run. VERIFIED against results.md
+- Experiment: open-loop Poisson workload (`--workload open --rate --max-in-flight`, shed calls recorded), `--outage-mode fast|slow`, resilient+breaker+budget config. Open loop and closed loop both re-run with 3 repeats after the TokenBucket fix. VERIFIED (2026-12-08 05:25-05:50 UTC)
+- TokenBucket.acquire: max_wait now bounds the time queued for the lock as well as the refill sleep (bug found by the open-loop run). VERIFIED (regression tests fail before the fix, pass after)
 
 NEXT:
-- Soham: review and merge PRs #1 -> #5 in order (stacked).
-- Experiment: open-loop (Poisson) workload, where the retry budget should reduce load; combined breaker + budget config.
+- Soham: review and merge PRs #1 -> #10 in order (stacked), with merge commits.
+- Experiment: publish a slow-failure run (`--outage-mode slow`).
 
 KNOWN BUGS:
-- Deadline overshoot under event-loop load: in the experiment, the slowest call under a 2.000 s deadline took up to 2.046 s (50 clients + server on 4 CPUs). Inherent to cooperative scheduling; documented, not fixed.
+- Deadline overshoot under event-loop load: in the experiment, the slowest call under a 2.000 s deadline took up to 2.046 s in the closed loop and 2.086 s in the open loop (50 clients + server on 4 CPUs). Inherent to cooperative scheduling; documented, not fixed.
 
 TECHNICAL DEBT:
 - Mock server keeps orders and idempotency keys in memory until /admin/reset (the timeline is capped).
@@ -72,7 +74,9 @@ DECISIONS + WHY:
 - When an attempt trips the breaker, the client gives up immediately rather than sleeping the backoff first. If that attempt was also the last one allowed, RetriesExhausted wins.
 - Retry budget is checked last before a retry, so a retry refused by the deadline or breaker never spends budget.
 - Hardening pass (PRs #6-#8): strict mypy in CI; py.typed shipped; Hypothesis property tests; ASCII-only Retry-After digits (crash found by Hypothesis); rate-limit waits that would use the whole deadline are refused before sleeping; responses inside DeadlineExceeded/CircuitOpen carry history; query strings dropped from events/logs by default (log_query=True opts in); mock-server timeline capped.
-- Finding: the retry budget raised outage load (1,663 vs 1,137 requests) because the experiment is closed-loop. Reported as is in the README, not tuned away.
+- Finding: the retry budget raised outage load in the closed loop (1,691 vs 1,136 requests) and lowered it in the open loop (2,627 vs 3,829). Both reported as measured.
+- Shed open-loop calls count as failed logical calls but are left out of the retry-amplification denominator, because they never reached the server.
+- Commit authorship: commits on the PR branches were re-authored from the environment's default identity to Soham's GitHub noreply address (trees, messages, dates and Co-Authored-By lines unchanged), at Soham's request.
 - httpx is pinned exactly (==0.29.0) as the handoff asked; a published library would normally use a compatible range.
 
 ENVIRONMENT VARIABLES: none
@@ -86,12 +90,14 @@ COMMANDS VERIFIED:
 - `python -m experiments.outage --repeats 3`: completed in about 5 min (2026-12-08 04:43 UTC)
 - `pytest -q`: 399 passed; `pytest --cov`: 97% line+branch over resilab + mock_server (Tier 3)
 - `pytest -q`: 434 passed; `pytest --cov`: 97% (Tier 4)
+- `pytest -q`: 484 passed; `pytest --cov`: 99% line+branch over resilab + mock_server (after hardening and the TokenBucket fix)
+- `python -m experiments.outage --repeats 3 --workload open --rate 7 --out experiments/results/open_loop` and `python -m experiments.outage --repeats 3`, 7 configs each: completed (2026-12-08 05:25 and 05:50 UTC)
 - `python -m experiments.outage --repeats 3` with 6 configs: completed in about 7 min (2026-12-08 05:01 UTC)
-- GitHub Actions CI: green on PRs #1-#4 (3.11 and 3.12)
+- GitHub Actions CI: green on PRs #1-#9 (3.11 and 3.12), re-checked after the authorship rewrite
 - Fresh-clone check (git clone of the local repo into a temp dir, new Python 3.12 venv, `pip install -e ".[dev]"`, `ruff check .`, `ruff format --check .`, `pytest -q`): VERIFIED, 399 passed (2026-12-08). Not yet verified from a GitHub clone: nothing has been pushed.
 - `pytest --cov`: 97% line+branch coverage of src/resilab (Tier 1)
 
-LAST VERIFIED WORKING STATE: head of claude/experiment-tier4 (Tier 4 complete, 2026-12-08)
+LAST VERIFIED WORKING STATE: head of claude/experiment-open-loop (2026-12-08)
 
 CONCEPTS TO REVIEW:
 - Full jitter vs equal jitter vs no jitter; why synchronized retries cause load spikes.
