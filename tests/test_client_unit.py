@@ -571,3 +571,18 @@ async def test_retry_refused_by_deadline_does_not_spend_budget() -> None:
         with pytest.raises(DeadlineExceeded):
             await client.get("/x", deadline=0.5)
     assert budget.retries_in_window == 0
+
+
+# Plumbing coverage.
+@pytest.mark.parametrize("verb", ["get", "head", "options", "post", "put", "patch", "delete"])
+async def test_verb_shortcuts_send_the_right_method(verb: str) -> None:
+    client, script, _ = make_client([200])
+    async with client:
+        await getattr(client, verb)("/thing")
+    assert script.requests[0].method == verb.upper()
+
+
+@pytest.mark.parametrize("bad", [0, -1])
+def test_non_positive_attempt_timeout_rejected(bad: float) -> None:
+    with pytest.raises(ValueError):
+        ResilientClient(attempt_timeout=bad)
