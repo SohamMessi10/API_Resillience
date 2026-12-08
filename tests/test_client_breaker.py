@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import random
+from collections.abc import Iterable
+from typing import Any
 
 import httpx
 import pytest
@@ -18,10 +20,16 @@ from resilab import (
     attempt_history,
 )
 
-from .conftest import make_client
+from .conftest import Script, Step, make_client
 
 
-def with_breaker(steps, threshold: int = 3, timeout: float = 5.0, **policy_kwargs):
+def state(breaker: CircuitBreaker) -> str:
+    return breaker.state  # read via a function: the property changes over time
+
+
+def with_breaker(
+    steps: Iterable[Step], threshold: int = 3, timeout: float = 5.0, **policy_kwargs: Any
+) -> tuple[ResilientClient, Script, FakeClock, CircuitBreaker]:
     client, script, clock = make_client(steps, **policy_kwargs)
     breaker = CircuitBreaker(failure_threshold=threshold, recovery_timeout=timeout, clock=clock)
     client.circuit_breaker = breaker
@@ -33,7 +41,7 @@ async def test_open_circuit_fails_fast_without_sending() -> None:
     async with client:
         for _ in range(2):
             assert (await client.get("/x")).status_code == 503
-        assert breaker.state == "open"
+        assert state(breaker) == "open"
         with pytest.raises(CircuitOpen) as info:
             await client.get("/x")
     assert script.calls == 2
@@ -51,6 +59,7 @@ async def test_breaker_tripping_mid_call_stops_retries_without_sleeping_again() 
     assert len(clock.sleeps) == 1  # slept after attempt 1, not after attempt 2
     assert [e.decision for e in info.value.history] == ["retry", "give_up"]
     assert info.value.history[-1].reason == "status 503; circuit opened"
+    assert info.value.last_response is not None
     assert info.value.last_response.status_code == 503
 
 
@@ -62,7 +71,7 @@ async def test_transport_errors_count_as_failures() -> None:
         with pytest.raises(CircuitOpen) as info:
             await client.get("/x")
     assert script.calls == 3
-    assert breaker.state == "open"
+    assert state(breaker) == "open"
     assert isinstance(info.value.__cause__, httpx.ConnectError)
 
 
@@ -73,7 +82,7 @@ async def test_exhaustion_on_the_tripping_attempt_reports_exhaustion() -> None:
     async with client:
         with pytest.raises(RetriesExhausted):
             await client.get("/x")
-        assert breaker.state == "open"
+        assert state(breaker) == "open"
         with pytest.raises(CircuitOpen):
             await client.get("/x")
 
@@ -84,10 +93,10 @@ async def test_half_open_probe_success_closes_the_circuit() -> None:
         await client.get("/x")
         await client.get("/x")
         clock.advance(5.0)
-        assert breaker.state == "half_open"
+        assert state(breaker) == "half_open"
         response = await client.get("/x")
     assert response.status_code == 200
-    assert breaker.state == "closed"
+    assert state(breaker) == "closed"
     assert script.calls == 3
 
 
@@ -98,7 +107,7 @@ async def test_failed_probe_reopens() -> None:
         await client.get("/x")
         clock.advance(5.0)
         assert (await client.get("/x")).status_code == 503
-        assert breaker.state == "open"
+        assert state(breaker) == "open"
         with pytest.raises(CircuitOpen):
             await client.get("/x")
 
@@ -109,7 +118,7 @@ async def test_responses_below_500_reset_the_failure_count(status: int) -> None:
     async with client:
         for _ in range(5):
             await client.get("/x")
-    assert breaker.state == "closed"
+    assert state(breaker) == "closed"
     assert breaker.consecutive_failures == 2
 
 
@@ -119,7 +128,7 @@ async def test_429_and_non_retryable_5xx_are_neutral(status: int) -> None:
     async with client:
         for _ in range(4):
             await client.get("/x")
-    assert breaker.state == "open"  # the neutral response neither reset nor counted
+    assert state(breaker) == "open"  # the neutral response neither reset nor counted
 
 
 async def test_non_retryable_exception_frees_the_probe_slot() -> None:
@@ -131,9 +140,9 @@ async def test_non_retryable_exception_frees_the_probe_slot() -> None:
         clock.advance(5.0)
         with pytest.raises(ValueError):
             await client.get("/x")
-        assert breaker.state == "half_open"
+        assert state(breaker) == "half_open"
         assert (await client.get("/x")).status_code == 200
-    assert breaker.state == "closed"
+    assert state(breaker) == "closed"
 
 
 async def test_breaker_against_mock_server_outage() -> None:
@@ -161,7 +170,7 @@ async def test_breaker_against_mock_server_outage() -> None:
         stats = (await client.get("/admin/stats")).json()
     assert response.status_code == 200
     assert attempt_history(response)[-1].decision == "success"
-    assert breaker.state == "closed"
+    assert state(breaker) == "closed"
     assert refused >= 1
     # Without a breaker every call would send up to 4 requests during the outage.
     assert stats["by_status"]["503"] <= 3 + 3  # tripping attempts + one probe per 2 s window

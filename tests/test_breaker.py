@@ -4,6 +4,12 @@ from resilab.breaker import CircuitBreaker
 from resilab.clock import FakeClock
 
 
+def state(breaker: CircuitBreaker) -> str:
+    # The property changes as time passes; read it through a function so the
+    # type checker does not narrow it to the value seen by a previous assert.
+    return breaker.state
+
+
 def make(threshold: int = 3, timeout: float = 5.0) -> tuple[CircuitBreaker, FakeClock]:
     clock = FakeClock()
     return CircuitBreaker(failure_threshold=threshold, recovery_timeout=timeout, clock=clock), clock
@@ -11,7 +17,7 @@ def make(threshold: int = 3, timeout: float = 5.0) -> tuple[CircuitBreaker, Fake
 
 def test_starts_closed_and_allows() -> None:
     breaker, _ = make()
-    assert breaker.state == "closed"
+    assert state(breaker) == "closed"
     assert breaker.allow()
 
 
@@ -19,9 +25,9 @@ def test_opens_after_threshold_consecutive_failures() -> None:
     breaker, _ = make(threshold=3)
     for _ in range(2):
         breaker.record_failure()
-    assert breaker.state == "closed"
+    assert state(breaker) == "closed"
     breaker.record_failure()
-    assert breaker.state == "open"
+    assert state(breaker) == "open"
     assert not breaker.allow()
 
 
@@ -32,7 +38,7 @@ def test_success_resets_the_failure_count() -> None:
     breaker.record_success()
     breaker.record_failure()
     breaker.record_failure()
-    assert breaker.state == "closed"
+    assert state(breaker) == "closed"
     assert breaker.consecutive_failures == 2
 
 
@@ -40,10 +46,10 @@ def test_open_turns_half_open_after_recovery_timeout() -> None:
     breaker, clock = make(threshold=1, timeout=5.0)
     breaker.record_failure()
     clock.advance(4.9)
-    assert breaker.state == "open"
+    assert state(breaker) == "open"
     assert breaker.retry_in() == pytest.approx(0.1)
     clock.advance(0.1)
-    assert breaker.state == "half_open"
+    assert state(breaker) == "half_open"
     assert breaker.retry_in() == 0.0
 
 
@@ -63,7 +69,7 @@ def test_successful_probe_closes() -> None:
     clock.advance(5)
     assert breaker.allow()
     breaker.record_success()
-    assert breaker.state == "closed"
+    assert state(breaker) == "closed"
     assert breaker.allow()
     assert breaker.allow()
 
@@ -75,7 +81,7 @@ def test_failed_probe_reopens_and_restarts_timer() -> None:
     clock.advance(5)
     assert breaker.allow()
     breaker.record_failure()  # one failure in half-open is enough
-    assert breaker.state == "open"
+    assert state(breaker) == "open"
     clock.advance(4.9)
     assert not breaker.allow()
     clock.advance(0.1)

@@ -1,4 +1,5 @@
 import random
+from typing import Any
 
 import httpx
 import pytest
@@ -33,7 +34,7 @@ def test_policy_is_frozen() -> None:
         {"jitter": "decorrelated"},
     ],
 )
-def test_invalid_config_rejected(kwargs: dict) -> None:
+def test_invalid_config_rejected(kwargs: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
         RetryPolicy(**kwargs)
 

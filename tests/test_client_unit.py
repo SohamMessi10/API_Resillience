@@ -6,6 +6,7 @@ import asyncio
 import logging
 import random
 import time
+from collections.abc import Callable
 from email.utils import formatdate
 
 import httpx
@@ -23,10 +24,12 @@ from resilab import (
 )
 from resilab.events import AttemptEvent
 
-from .conftest import make_client
+from .conftest import Step, make_client
 
 
-def expected_full_jitter(seed: int, attempts: int, base=0.1, mult=2.0, cap=5.0) -> list[float]:
+def expected_full_jitter(
+    seed: int, attempts: int, base: float = 0.1, mult: float = 2.0, cap: float = 5.0
+) -> list[float]:
     rng = random.Random(seed)
     return [rng.uniform(0, min(cap, base * mult ** (n - 1))) for n in range(1, attempts + 1)]
 
@@ -257,7 +260,9 @@ def test_client_and_kwargs_are_mutually_exclusive() -> None:
 
 
 # 5/6. Deadline.
-def latency_handler(clock: FakeClock, rng: random.Random, fail_rate: float = 0.6):
+def latency_handler(
+    clock: FakeClock, rng: random.Random, fail_rate: float = 0.6
+) -> Callable[[httpx.Request], httpx.Response]:
     """Simulates a slow, flaky server on fake time, honoring httpx's read timeout."""
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -393,7 +398,7 @@ async def test_retry_after_seconds_is_honored() -> None:
 async def test_retry_after_http_date_is_honored() -> None:
     now = 1_700_000_000.0
     clock = FakeClock()
-    script_steps = [retry_after(503, formatdate(now + 3, usegmt=True)), 200]
+    script_steps: list[Step] = [retry_after(503, formatdate(now + 3, usegmt=True)), 200]
     client, _, _ = make_client(script_steps, clock=clock, wall_time=lambda: now)
     async with client:
         response = await client.get("/thing")
@@ -444,6 +449,7 @@ async def test_retry_after_beyond_deadline_fails_fast_without_sleeping() -> None
     assert script.calls == 1
     assert clock.sleeps == []
     assert clock.now() == 0.0
+    assert info.value.last_response is not None
     assert info.value.last_response.status_code == 503
     assert "Retry-After 10s" in events[-1].reason
 
