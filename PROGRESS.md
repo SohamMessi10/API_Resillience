@@ -45,10 +45,9 @@ KNOWN BUGS:
 - Deadline overshoot under event-loop load: in the experiment, the slowest call under a 2.000 s deadline took up to 2.046 s (50 clients + server on 4 CPUs). Inherent to cooperative scheduling; documented, not fixed.
 
 TECHNICAL DEBT:
-- Mock server keeps the per-request timeline and orders in memory until /admin/reset.
-- Coverage gaps: a few defensive branches in client.py (e.g. the unreachable loop-exit assertion).
+- Mock server keeps orders and idempotency keys in memory until /admin/reset (the timeline is capped).
+- Coverage gaps: two defensive branches in client.py that a single fake clock cannot reach, plus the unreachable loop-exit assertion.
 - Retried requests are rebuilt from the original kwargs each attempt; streaming (generator) bodies cannot be replayed and are not supported for retries.
-- A retryable response that ends in DeadlineExceeded is attached to the exception but does not carry the history extension.
 
 DECISIONS + WHY:
 - Exhaustion on a retryable status returns the last response, with history in `response.extensions["resilab.attempts"]` (read via `resilab.attempt_history`). Keeps the return type a plain `httpx.Response`, so callers' code does not change.
@@ -72,6 +71,7 @@ DECISIONS + WHY:
 - Breaker health rules: retryable 5xx, transport errors and mid-attempt deadline = failure; 429, non-retryable 5xx and non-retryable exceptions = neutral (frees the half-open probe); everything else, 4xx included = success.
 - When an attempt trips the breaker, the client gives up immediately rather than sleeping the backoff first. If that attempt was also the last one allowed, RetriesExhausted wins.
 - Retry budget is checked last before a retry, so a retry refused by the deadline or breaker never spends budget.
+- Hardening pass (PRs #6-#8): strict mypy in CI; py.typed shipped; Hypothesis property tests; ASCII-only Retry-After digits (crash found by Hypothesis); rate-limit waits that would use the whole deadline are refused before sleeping; responses inside DeadlineExceeded/CircuitOpen carry history; query strings dropped from events/logs by default (log_query=True opts in); mock-server timeline capped.
 - Finding: the retry budget raised outage load (1,663 vs 1,137 requests) because the experiment is closed-loop. Reported as is in the README, not tuned away.
 - httpx is pinned exactly (==0.29.0) as the handoff asked; a published library would normally use a compatible range.
 
