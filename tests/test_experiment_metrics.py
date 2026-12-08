@@ -2,7 +2,7 @@
 
 import pytest
 
-from experiments.outage import CallRecord, aggregate, percentile, recovery_time
+from experiments.outage import METRIC_ROWS, CallRecord, aggregate, fmt, percentile, recovery_time
 
 
 def test_percentile_interpolates() -> None:
@@ -37,21 +37,19 @@ def test_recovery_time_none_without_baseline_or_recovery() -> None:
 
 
 def test_aggregate_reports_mean_and_range() -> None:
-    keys = [
-        "logical_calls",
-        "successful_calls",
-        "failed_calls",
-        "server_requests",
-        "retry_amplification",
-        "outage_server_requests",
-        "outage_peak_rps",
-        "latency_p50_s",
-        "latency_p95_s",
-        "first_success_after_outage_s",
-        "recovery_time_s",
-    ]
+    keys = [key for key, _ in METRIC_ROWS]
     runs = [dict.fromkeys(keys, 1.0), dict.fromkeys(keys, 3.0)]
     runs[1]["recovery_time_s"] = None
     agg = aggregate(runs)
     assert agg["server_requests"] == {"mean": 2.0, "min": 1.0, "max": 3.0, "n": 2}
     assert agg["recovery_time_s"] == {"mean": 1.0, "min": 1.0, "max": 1.0, "n": 1}
+
+
+def test_fmt_units() -> None:
+    cell = {"mean": 0.0123, "min": 0.01, "max": 0.015, "n": 3}
+    assert fmt("latency_p95_s", cell) == "12 (10-15)"
+    assert fmt("retry_amplification", {"mean": 1.851, "min": 1.79, "max": 1.93, "n": 3}) == (
+        "1.85 (1.79-1.93)"
+    )
+    assert fmt("failed_calls", {"mean": 50.0, "min": 50, "max": 50, "n": 3}) == "50"
+    assert fmt("recovery_time_s", {"mean": None, "min": None, "max": None, "n": 0}) == "n/a"

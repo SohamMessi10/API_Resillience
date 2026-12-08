@@ -298,6 +298,9 @@ def summarize(
         "latency_p50_s": _r(percentile(latencies, 0.50)),
         "latency_p95_s": _r(percentile(latencies, 0.95)),
         "latency_max_s": _r(max(latencies, default=None)),
+        "outage_latency_p95_s": _r(percentile([r.end - r.start for r in during], 0.95)),
+        "outage_latency_max_s": _r(max((r.end - r.start for r in during), default=None)),
+        "outage_failed_calls": sum(not r.ok for r in during),
         "first_success_after_outage_s": _r(first_success_after),
         "recovery_time_s": recovery_time(records, outage),
         "timeline": [{"t": b["t"], "total": b["total"]} for b in buckets],
@@ -341,10 +344,14 @@ METRIC_ROWS = [
     ("retry_amplification", "retry amplification (server req / logical call)"),
     ("outage_server_requests", "server requests during outage window"),
     ("outage_peak_rps", "peak server req/s during outage (250 ms buckets)"),
-    ("latency_p50_s", "latency p50 (s)"),
-    ("latency_p95_s", "latency p95 (s)"),
-    ("first_success_after_outage_s", "first success after outage end (s)"),
-    ("recovery_time_s", "recovery time to 90% of baseline success rate (s)"),
+    ("latency_p50_s", "latency p50, all calls (ms)"),
+    ("latency_p95_s", "latency p95, all calls (ms)"),
+    ("calls_started_in_outage", "calls started during outage"),
+    ("outage_failed_calls", "of those, failed"),
+    ("outage_latency_p95_s", "latency p95, calls started during outage (ms)"),
+    ("outage_latency_max_s", "latency max, calls started during outage (ms)"),
+    ("first_success_after_outage_s", "first success after outage end (ms)"),
+    ("recovery_time_s", "recovery time to 90% of baseline success rate (ms)"),
 ]
 
 
@@ -361,15 +368,20 @@ def aggregate(runs: list[dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
-def fmt(cell: dict[str, Any]) -> str:
+def fmt(key: str, cell: dict[str, Any]) -> str:
+    """Seconds are shown as whole milliseconds, ratios with 2 decimals, counts as integers."""
     if cell["mean"] is None:
         return "n/a"
-    mean = cell["mean"]
-    text = f"{mean:,.0f}" if abs(mean) >= 100 else f"{mean:.2f}"
-    if cell["n"] > 1 and cell["min"] != cell["max"]:
-        lo, hi = cell["min"], cell["max"]
-        rng = f"{lo:,.0f}-{hi:,.0f}" if abs(mean) >= 100 else f"{lo:.2f}-{hi:.2f}"
-        text += f" ({rng})"
+    if key.endswith("_s"):
+        scale, pattern = 1000.0, "{:,.0f}"
+    elif key == "retry_amplification":
+        scale, pattern = 1.0, "{:.2f}"
+    else:
+        scale, pattern = 1.0, "{:,.0f}"
+    text = pattern.format(cell["mean"] * scale)
+    lo, hi = (pattern.format(cell[k] * scale) for k in ("min", "max"))
+    if cell["n"] > 1 and lo != hi:
+        text += f" ({lo}-{hi})"
     return text
 
 
@@ -392,7 +404,7 @@ def write_markdown(meta: dict[str, Any], summary: dict[str, Any], path: Path) ->
         "|---|" + "---|" * len(names),
     ]
     for key, label in METRIC_ROWS:
-        lines.append(f"| {label} | " + " | ".join(fmt(summary[n][key]) for n in names) + " |")
+        lines.append(f"| {label} | " + " | ".join(fmt(key, summary[n][key]) for n in names) + " |")
     lines += ["", "## Configs", ""]
     for cfg in CONFIGS:
         lines.append(f"- **{cfg.name}**: {cfg.description}")
