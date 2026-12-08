@@ -3,10 +3,34 @@
 from __future__ import annotations
 
 import random
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
+import httpx
+
 Jitter = Literal["full", "equal", "none"]
+
+DEFAULT_RETRY_STATUSES: frozenset[int] = frozenset({408, 425, 429, 500, 502, 503, 504})
+
+# Transport failures where retrying is reasonable. Connection-level errors
+# (refused, reset, server hung up) and every httpx timeout. Protocol errors on
+# *our* side (LocalProtocolError), decoding errors and anything not raised by
+# the transport are deliberately absent: a retry would fail the same way.
+DEFAULT_RETRY_EXCEPTIONS: tuple[type[BaseException], ...] = (
+    httpx.ConnectError,
+    httpx.ReadError,
+    httpx.WriteError,
+    httpx.RemoteProtocolError,
+    httpx.ConnectTimeout,
+    httpx.ReadTimeout,
+    httpx.WriteTimeout,
+    httpx.PoolTimeout,
+)
+
+DEFAULT_IDEMPOTENT_METHODS: frozenset[str] = frozenset({"GET", "HEAD", "OPTIONS", "PUT", "DELETE"})
+
+IDEMPOTENCY_HEADER = "Idempotency-Key"
 
 
 @dataclass(frozen=True)
@@ -29,6 +53,11 @@ class RetryPolicy:
     max_delay: float = 5.0
     multiplier: float = 2.0
     jitter: Jitter = "full"
+    retry_statuses: frozenset[int] = DEFAULT_RETRY_STATUSES
+    retry_exceptions: tuple[type[BaseException], ...] = DEFAULT_RETRY_EXCEPTIONS
+    idempotent_methods: frozenset[str] = DEFAULT_IDEMPOTENT_METHODS
+    respect_retry_after: bool = True
+    max_retry_after: float = 30.0
     rng: random.Random = field(default_factory=random.Random, compare=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -40,6 +69,14 @@ class RetryPolicy:
             raise ValueError("multiplier must be >= 1")
         if self.jitter not in ("full", "equal", "none"):
             raise ValueError(f"unknown jitter mode: {self.jitter!r}")
+        if self.max_retry_after < 0:
+            raise ValueError("max_retry_after must be >= 0")
+        # Normalise so callers may pass plain sets / lowercase method names.
+        object.__setattr__(self, "retry_statuses", frozenset(self.retry_statuses))
+        object.__setattr__(self, "retry_exceptions", tuple(self.retry_exceptions))
+        object.__setattr__(
+            self, "idempotent_methods", frozenset(m.upper() for m in self.idempotent_methods)
+        )
 
     def backoff_cap(self, attempt: int) -> float:
         """Upper bound of the delay after failed attempt ``attempt`` (1-based)."""
@@ -59,3 +96,22 @@ class RetryPolicy:
         if self.jitter == "equal":
             return cap / 2 + self.rng.uniform(0, cap / 2)
         return self.rng.uniform(0, cap)
+
+    def is_retryable_status(self, status_code: int) -> bool:
+        return status_code in self.retry_statuses
+
+    def is_retryable_exception(self, exc: BaseException) -> bool:
+        return isinstance(exc, self.retry_exceptions)
+
+    def is_method_retryable(self, method: str, headers: Mapping[str, str] | httpx.Headers) -> bool:
+        """Whether a request may safely be sent more than once.
+
+        Idempotent methods always may. Anything else (POST, PATCH) only when
+        the caller attached an ``Idempotency-Key`` so the server can
+        de-duplicate; without one, a retry after a lost response could create
+        a second order or a second charge.
+        """
+        if method.upper() in self.idempotent_methods:
+            return True
+        key = httpx.Headers(headers).get(IDEMPOTENCY_HEADER)
+        return bool(key and key.strip())
