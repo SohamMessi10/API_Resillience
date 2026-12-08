@@ -22,6 +22,8 @@ During an outage, enough clients like that turn a short failure into a long one:
 - **Idempotency safety.** GET, HEAD, OPTIONS, PUT and DELETE are retried. POST and PATCH are retried only with an `Idempotency-Key` header.
 - **`Retry-After`** in delay-seconds and HTTP-date forms, clamped to `max_retry_after`. If the wait does not fit in the remaining deadline, the client fails *now* with `DeadlineExceeded` instead of sleeping only to fail.
 - **Client-side token bucket.** Every attempt takes a token, retries included.
+- **Circuit breaker** (closed / open / half-open): after repeated 5xx or transport failures, calls fail fast with `CircuitOpen` without touching the network.
+- **Retry budget**: retries are capped at a fraction of recent calls over a sliding window.
 - **Injectable clock and RNG.** The test suite never sleeps for real and asserts exact backoff sequences.
 - **Structured per-attempt events** (`AttemptEvent`) passed to a callback and logged on the `resilab` logger at DEBUG.
 
@@ -30,11 +32,13 @@ During an outage, enough clients like that turn a short failure into a long one:
 ```mermaid
 flowchart LR
     caller([caller]) --> RC[ResilientClient]
+    RC -->|0. breaker open?| CB[CircuitBreaker]
     RC -->|1. acquire token| TB[TokenBucket]
     RC -->|2. send, bounded by deadline| HX[httpx.AsyncClient]
     HX --> MS[(mock server / real API)]
     MS --> HX --> RC
     RC -->|3. classify + backoff + Retry-After| RP[RetryPolicy]
+    RC -->|4. budget left?| RB[RetryBudget]
     RC -->|AttemptEvent| EV[on_event callback]
     RC -->|DEBUG log| LG[logging: resilab]
     CL[Clock: Real or Fake] -.-> RC
@@ -47,6 +51,7 @@ flowchart LR
 | `resilab/policy.py` | `RetryPolicy` (frozen dataclass): backoff and jitter, what is retryable |
 | `resilab/retry_after.py` | `parse_retry_after`: seconds or HTTP-date to a delay, or `None` |
 | `resilab/ratelimit.py` | `TokenBucket`: continuous refill, FIFO `asyncio.Lock`, `max_wait` |
+| `resilab/breaker.py`, `budget.py` | `CircuitBreaker`, `RetryBudget` |
 | `resilab/clock.py` | `Clock` protocol, `RealClock`, `FakeClock` |
 | `resilab/events.py`, `errors.py` | `AttemptEvent`; `DeadlineExceeded`, `RetriesExhausted` |
 | `mock_server/app.py` | FastAPI app factory with failure scenarios and admin endpoints |
@@ -82,7 +87,7 @@ uvicorn mock_server.app:app --port 8000
 python examples/quickstart.py
 ```
 
-Run the outage experiment (about 5 minutes; it starts its own server):
+Run the outage experiment (about 7 minutes; it starts its own server):
 
 ```bash
 python -m experiments.outage --repeats 3
@@ -136,6 +141,8 @@ What `request()` does with each outcome:
 | retryable transport error, attempts used up | `RetriesExhausted`, chained to the last error, with `.history` |
 | POST/PATCH without `Idempotency-Key` and a retryable failure | no retry: the response (status) or `RetriesExhausted` (transport error) after 1 attempt |
 | the next delay or `Retry-After` will not fit in the deadline, or the deadline expires mid-attempt | `DeadlineExceeded` (a `TimeoutError`), raised before sleeping |
+| circuit breaker open (`circuit_breaker=`), before an attempt or once an attempt trips it | `CircuitOpen` with `retry_in`, without sending (or sleeping) |
+| retry budget spent (`retry_budget=`) | as if attempts had run out: last response, or `RetriesExhausted` |
 | any other exception | re-raised unchanged |
 
 ## Design decisions
@@ -156,35 +163,41 @@ What `request()` does with each outcome:
 
 ## Measured results
 
-Command: `python -m experiments.outage --repeats 3`, run 2026-12-08 on Linux x86_64 (Intel Xeon @ 2.30 GHz, 4 logical CPUs), Python 3.12.3. 50 concurrent clients, 20 s per run, server outage from 5 s to 10 s, seed 0, 3 repeats per config. Each client loops `GET /ok` with 80-120 ms think time. Full table: [`experiments/results/results.md`](experiments/results/results.md); per-run data: `results.json`.
+Command: `python -m experiments.outage --repeats 3`, run 2026-12-08 on Linux x86_64 (Intel Xeon @ 2.30 GHz, 4 logical CPUs), Python 3.12.3. 50 concurrent clients, 20 s per run, server outage from 5 s to 10 s, seed 0, 3 repeats per config. Each client loops `GET /ok` with 80-120 ms think time, so the workload is *closed-loop*: a client sends its next call when the previous one ends. Full table: [`experiments/results/results.md`](experiments/results/results.md); per-run data: `results.json`.
 
 ![Server requests per second over time for each retry strategy, with the outage window shaded](experiments/results/chart.png)
 
-Mean of 3 repeats (min-max where repeats differ). Before the outage, every config put about 480-490 requests/s on the server.
+Mean of 3 repeats. Before the outage, every config put about 465-490 requests/s on the server.
 
-| | naive | backoff, no jitter | backoff, full jitter | resilient |
-|---|---|---|---|---|
-| server requests received | 13,945 (13,746-14,146) | 7,157 | 8,068 | 8,213 |
-| retry amplification (server requests / logical call) | **1.84** | 1.07 | 1.12 | 1.13 |
-| server requests during the 5 s outage | **6,664** | 551 | 981 | 1,133 |
-| peak server req/s during outage | **1,529** | 404 | 569 | 567 |
-| calls started during outage / failed | 352 / 313 | 100 / 50 | 178 / 131 | 213 / 166 |
-| p95 latency, calls started during outage | 745 ms | 3,131 ms | 2,398 ms | **1,890 ms** |
-| first success after the outage ends | 13 ms | 1,346 ms | 4 ms | 7 ms |
-| recovery to 90% of baseline success rate | 0 ms | 1,500 ms | 833 ms | 583 ms |
+| | naive | backoff, no jitter | backoff, full jitter | resilient | + breaker | + budget |
+|---|---|---|---|---|---|---|
+| server requests during the 5 s outage | **6,976** | 550 | 974 | 1,137 | **425** | 1,663 |
+| peak server req/s during outage | **1,576** | 400 | 591 | 577 | 572 | 571 |
+| retry amplification (server requests / logical call) | 1.87 | 1.08 | 1.12 | 1.13 | 0.80 | 1.10 |
+| calls started during outage / failed | 374 / 326 | 100 / 50 | 172 / 124 | 215 / 166 | 2,114 / 2,113 | 881 / 874 |
+| p95 latency, calls started during outage | 700 ms | 3,150 ms | 2,390 ms | 1,877 ms | **2 ms** | 1,286 ms |
+| first success after the outage ends | 16 ms | 1,349 ms | 8 ms | 6 ms | 17 ms | 4 ms |
+| recovery to 90% of baseline success rate | 0 ms | 1,583 ms | 833 ms | 583 ms | 1,083 ms | 0 ms |
 
-Configs: **naive** = fixed 10 ms delay, no jitter, up to 20 attempts, no deadline. **backoff** = exponential from 0.1 s doubling (cap 5 s), 6 attempts, no deadline, with `jitter="none"` or `"full"`. **resilient** = the full-jitter backoff plus a 2 s deadline and a 15 req/s (burst 5) token bucket per client.
+Configs:
+- **naive**: fixed 10 ms delay, up to 20 attempts, no deadline.
+- **backoff**: exponential from 0.1 s doubling (cap 5 s), 6 attempts, no deadline, with `jitter="none"` or `"full"`.
+- **resilient**: the full-jitter backoff plus a 2 s deadline and a 15 req/s (burst 5) token bucket per client.
+- **+ breaker**: resilient plus a circuit breaker per client that opens after 5 consecutive failures, with a 1 s cool-off.
+- **+ budget**: resilient plus a retry budget per client of 20% of calls + 3, over a 10 s window.
 
 What the numbers show:
 
-- **Naive retries roughly triple the load on a server that is already failing.** It received about 1,500 req/s during the outage against a ~485 req/s baseline, and 6,664 requests in 5 s, 6-12x what the backoff configs sent. Here the outage was a switch, so naive recovered instantly. In a real overload, that extra load is what keeps the service down.
-- **Without jitter, retries come in synchronized waves.** In the chart, the no-jitter series is near zero, then spikes together around 6.5 s and 8.3 s. After the outage ends, it goes silent for about 1.3 s because every client is asleep in the same 1.6 s backoff step. Its first success came 1,346 ms after the outage ended, against 4 ms with full jitter.
-- **Jitter is not free.** No-jitter sent the *fewest* requests during the outage (551 vs 981), because its clients spent more time asleep together. Full jitter spreads retries evenly, so some always arrive early. The gain is faster recovery (833 ms vs 1,500 ms to baseline) and no synchronized bursts, not lower total load.
-- **The deadline trades failures for bounded waiting.** Adding a 2 s deadline cut p95 latency for outage-time calls from 2,398 ms to 1,890 ms, but more of them failed (166 vs 131). That is the intended trade: the caller gets a fast answer it can act on.
-- **The token bucket did not bind in this workload.** Each client's normal rate (~10 req/s) is below the bucket's 15 req/s, and backoff already spaces retries. It is a safety cap for misconfiguration or tight loops, and this experiment does not demonstrate its effect.
-- **The deadline is enforced to within event-loop lag.** The slowest resilient call took 2,016-2,046 ms against a 2,000 ms deadline: 50 clients and the server share 4 CPUs, so a cancelled task resumes a few ms late.
+- **Naive retries roughly triple the load on a server that is already failing.** It received about 1,580 req/s at peak during the outage against a ~480 req/s baseline: 6,976 requests in 5 s, 6-13x what the backoff configs sent. Here the outage was a switch, so naive recovered instantly. In a real overload, that extra load is what keeps the service down.
+- **Without jitter, retries come in synchronized waves.** The no-jitter series is near zero, then spikes together around 6.5 s and 8.3 s. After the outage ends, it goes silent for about 1.3 s because every client is asleep in the same 1.6 s backoff step. Its first success came 1,349 ms after the outage ended, against 8 ms with full jitter.
+- **Jitter is not free.** No-jitter sent the *fewest* requests during the outage (550 vs 974), because its clients spent more time asleep together. The gain from full jitter is faster recovery (833 ms vs 1,583 ms) and no synchronized bursts, not lower total load.
+- **The deadline trades failures for bounded waiting.** A 2 s deadline cut p95 latency for outage-time calls from 2,390 ms to 1,877 ms, but more of them failed (166 vs 124).
+- **The circuit breaker cut outage load by 63%** (425 vs 1,137 requests) and turned 2 s waits into 2 ms failures. The cost is slower recovery: 1,083 ms vs 583 ms, because each client waits out its 1 s cool-off before probing. Amplification drops below 1 because refused calls count as calls but send nothing.
+- **The retry budget made outage load *worse* in this workload** (1,663 vs 1,137 requests). Once a client's budget is spent, each call makes one attempt and gives up immediately. Because the loop is closed, the client then sends its next call sooner, and fresh first attempts are not limited by the budget. The chart shows load climbing back to ~500 req/s from about 7.5 s into the outage. A budget limits *retries*, not *calls*. It pays off with open-loop traffic (independent users whose arrival rate does not depend on how fast calls fail), which this experiment does not model. Paired with a breaker, the fast failures would not reach the server at all.
+- **The token bucket did not bind in this workload.** Each client's normal rate (~10 req/s) is below the bucket's 15 req/s, and backoff already spaces retries, so this experiment does not demonstrate its effect.
+- **The deadline is enforced to within event-loop lag.** Across the 2 s-deadline configs, the slowest call took up to 2,011 ms in this run (2,046 ms in an earlier run): 50 clients and the server share 4 CPUs, so a cancelled task resumes a few ms late.
 
-Caveats: client and server run on one machine over localhost, so there is no network latency or variance and they compete for CPU. The server answers outage 503s from middleware almost for free, whereas a real failing service is usually slower and more expensive per request. With 50 clients and 80-120 ms think time, clients' failures are only loosely synchronized. A real incident (a load-balancer flip, a deploy) synchronizes them more, which would make the no-jitter waves larger. These numbers show relative behavior, not production capacity.
+Caveats: client and server run on one machine over localhost, so there is no network latency or variance and they compete for CPU. The server answers outage 503s from middleware almost for free, whereas a real failing service is usually slower and more expensive per request. The workload is closed-loop, which favors strategies that fail slowly. These numbers show relative behavior, not production capacity.
 
 ## Testing approach
 
@@ -195,12 +208,13 @@ Caveats: client and server run on one machine over localhost, so there is no net
 - **Integration**: the real FastAPI app runs in-process through `httpx.ASGITransport`, with client and server sharing one `FakeClock`, so server rate limiting and outages also run on fake time.
 - One unit test uses real time (~50 ms) to prove the deadline cuts a hung attempt.
 
-Current suite: **399 tests, all passing in about 1-2 s** (`pytest -q`, Python 3.12.3 and 3.11.18). `pytest --cov` reports 97% line+branch coverage of `resilab` and `mock_server` combined, measured on 2026-12-08. No coverage threshold is enforced.
+Current suite: **434 tests, all passing in about 1-2 s** (`pytest -q`, Python 3.12.3 and 3.11.18). `pytest --cov` reports 97% line+branch coverage of `resilab` and `mock_server` combined, measured on 2026-12-08. No coverage threshold is enforced.
 
 ## Limitations
 
 - Single process: the `TokenBucket` is in-memory and per event loop, not a distributed limiter.
-- No circuit breaker or retry budget. Under a long outage, clients still send `max_attempts` per call. Jitter and the deadline bound when those attempts happen, not whether they happen.
+- The circuit breaker and retry budget are per client instance and in memory. A fleet of instances does not share them.
+- One breaker per client, not per host: a client that talks to several hosts trips on all of them together.
 - Retries rebuild the request from its arguments. Streaming (generator) request bodies cannot be replayed.
 - The experiment runs client and server on one machine over localhost, so there is no network variance and the two share CPU (see caveats above).
 - The deadline is enforced by the event loop, so a busy loop can overshoot it by a few ms (up to 46 ms observed in the experiment).
@@ -210,8 +224,8 @@ Current suite: **399 tests, all passing in about 1-2 s** (`pytest -q`, Python 3.
 
 ## Future work
 
-- Circuit breaker (closed / open / half-open) on the injectable clock, then re-run the experiment.
-- Retry budget: cap retries as a fraction of recent requests (as in Finagle and gRPC).
+- Open-loop workload in the experiment (Poisson arrivals), where the retry budget should help, and a combined breaker + budget config.
+- Circuit breakers keyed by host.
 - Distributed rate limiting (e.g. a Redis token bucket), which trades accuracy for coordination cost.
 - Experiment across two machines with injected network latency.
 
