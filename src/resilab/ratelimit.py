@@ -71,21 +71,39 @@ class TokenBucket:
     async def acquire(self, n: float = 1, max_wait: float | None = None) -> float:
         """Wait for and take ``n`` tokens. Returns the seconds spent waiting.
 
-        If ``max_wait`` is given and the required wait would use all of it
-        (``wait >= max_wait``, unless no wait is needed), nothing is taken,
-        nothing is slept, and :class:`TimeoutError` is raised. The client
-        passes its remaining deadline here: a wait that consumes the whole
-        budget would only leave it to fail with no time to send the request.
+        The wait includes time spent queued behind other acquirers for the
+        lock, not just the refill sleep.
+
+        If ``max_wait`` is given, it bounds that whole wait. If the refill
+        still needed once this caller reaches the front of the queue would use
+        all of what is left (``wait >= left``, unless no wait is needed),
+        nothing is taken, nothing more is slept, and :class:`TimeoutError` is
+        raised; a caller still queued when ``max_wait`` runs out gets
+        :class:`TimeoutError` too. The client passes its remaining deadline
+        here: a wait that consumes the whole budget would only leave it to
+        fail with no time to send the request.
         """
         self._check(n)
-        async with self._lock:
+        start = self._clock.now()
+        if max_wait is None:
+            await self._lock.acquire()
+        else:
+            async with self._clock.timeout(max_wait):
+                await self._lock.acquire()
+        try:
             wait = self.wait_time(n)
-            if max_wait is not None and wait > 0 and wait >= max_wait:
-                raise TimeoutError(f"token wait {wait:.3f}s exceeds max_wait {max_wait:.3f}s")
+            if max_wait is not None and wait > 0:
+                left = max_wait - (self._clock.now() - start)
+                if wait >= left:
+                    raise TimeoutError(
+                        f"token wait {wait:.3f}s exceeds remaining max_wait {max(left, 0):.3f}s"
+                    )
             if wait > 0:
                 await self._clock.sleep(wait)
                 self._refill()
             # Float rounding can leave the balance a hair below n after the
             # exact-length sleep; never let it go negative.
             self._tokens = max(0.0, self._tokens - n)
-            return wait
+            return self._clock.now() - start
+        finally:
+            self._lock.release()
