@@ -1,6 +1,6 @@
 import pytest
 
-from resilab.breaker import CircuitBreaker
+from resilab.breaker import CircuitBreaker, HostCircuitBreakers
 from resilab.clock import FakeClock
 
 
@@ -97,3 +97,33 @@ def test_closed_has_no_retry_delay() -> None:
 def test_invalid_config(threshold: int, timeout: float) -> None:
     with pytest.raises(ValueError):
         CircuitBreaker(failure_threshold=threshold, recovery_timeout=timeout)
+
+
+def test_host_breakers_are_independent_and_reused() -> None:
+    clock = FakeClock()
+    registry = HostCircuitBreakers(failure_threshold=1, clock=clock)
+    a = registry.for_host("a.example")
+    a.record_failure()
+    assert state(registry.for_host("a.example")) == "open"
+    assert registry.for_host("A.EXAMPLE") is a  # host names are case-insensitive
+    assert state(registry.for_host("b.example")) == "closed"
+    assert registry.hosts() == ["a.example", "b.example"]
+
+
+def test_host_breakers_evict_least_recently_used() -> None:
+    registry = HostCircuitBreakers(max_hosts=2, clock=FakeClock())
+    a = registry.for_host("a")
+    registry.for_host("b")
+    registry.for_host("a")  # a is now most recent
+    registry.for_host("c")  # evicts b
+    assert registry.hosts() == ["a", "c"]
+    assert len(registry) == 2
+    assert registry.for_host("a") is a
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"max_hosts": 0}, {"failure_threshold": 0}, {"recovery_timeout": 0}]
+)
+def test_host_breakers_validate_settings_up_front(kwargs: dict[str, float]) -> None:
+    with pytest.raises(ValueError):
+        HostCircuitBreakers(**kwargs)  # type: ignore[arg-type]

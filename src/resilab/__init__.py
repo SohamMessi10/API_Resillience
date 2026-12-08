@@ -1,6 +1,6 @@
 """resilab: resilient async HTTP client primitives built on httpx."""
 
-from resilab.breaker import CircuitBreaker
+from resilab.breaker import CircuitBreaker, HostCircuitBreakers
 from resilab.budget import RetryBudget
 from resilab.client import ResilientClient, attempt_history
 from resilab.clock import Clock, FakeClock, RealClock
@@ -19,6 +19,7 @@ __all__ = [
     "Clock",
     "DeadlineExceeded",
     "FakeClock",
+    "HostCircuitBreakers",
     "RealClock",
     "ResilabError",
     "ResilientClient",

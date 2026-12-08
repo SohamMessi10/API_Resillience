@@ -17,6 +17,7 @@ none until the next probe.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from typing import Literal
 
 from resilab.clock import Clock, RealClock
@@ -103,3 +104,49 @@ class CircuitBreaker:
     def _open(self) -> None:
         self._state = "open"
         self._opened_at = self._clock.now()
+
+
+class HostCircuitBreakers:
+    """One :class:`CircuitBreaker` per host, created on first use.
+
+    A client that talks to several hosts should not stop calling all of them
+    because one is down. Breakers share the same settings and clock. At most
+    ``max_hosts`` are kept; beyond that the least recently used is forgotten
+    (it starts closed again if that host comes back), so a client that hits
+    many distinct hosts cannot grow this without bound.
+    """
+
+    def __init__(
+        self,
+        failure_threshold: int = 5,
+        recovery_timeout: float = 5.0,
+        clock: Clock | None = None,
+        max_hosts: int = 1024,
+    ) -> None:
+        if max_hosts < 1:
+            raise ValueError("max_hosts must be >= 1")
+        # Validate the shared settings now rather than on the first request.
+        CircuitBreaker(failure_threshold, recovery_timeout, clock)
+        self.failure_threshold = failure_threshold
+        self.recovery_timeout = recovery_timeout
+        self.max_hosts = max_hosts
+        self._clock = clock
+        self._breakers: OrderedDict[str, CircuitBreaker] = OrderedDict()
+
+    def for_host(self, host: str) -> CircuitBreaker:
+        key = host.lower()
+        breaker = self._breakers.get(key)
+        if breaker is None:
+            breaker = CircuitBreaker(self.failure_threshold, self.recovery_timeout, self._clock)
+            self._breakers[key] = breaker
+            if len(self._breakers) > self.max_hosts:
+                self._breakers.popitem(last=False)
+        else:
+            self._breakers.move_to_end(key)
+        return breaker
+
+    def hosts(self) -> list[str]:
+        return list(self._breakers)
+
+    def __len__(self) -> int:
+        return len(self._breakers)

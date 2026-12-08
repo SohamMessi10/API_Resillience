@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from resilab.breaker import CircuitBreaker
+from resilab.breaker import CircuitBreaker, HostCircuitBreakers
 from resilab.budget import RetryBudget
 from resilab.clock import Clock, RealClock
 from resilab.errors import CircuitOpen, DeadlineExceeded, RetriesExhausted
@@ -61,7 +61,8 @@ class ResilientClient:
       :class:`DeadlineExceeded`, raised before sleeping.
 
     With a ``circuit_breaker``, an open circuit raises :class:`CircuitOpen`
-    before any request is sent, including between retries of one call.
+    before any request is sent, including between retries of one call. Pass a
+    :class:`HostCircuitBreakers` to keep a separate breaker per host.
 
     With a ``retry_budget``, a retry that would exceed the budget is not made:
     the call ends as if it had run out of attempts.
@@ -83,7 +84,7 @@ class ResilientClient:
         attempt_timeout: float = 10.0,
         deadline: float | None = None,
         rate_limiter: TokenBucket | None = None,
-        circuit_breaker: CircuitBreaker | None = None,
+        circuit_breaker: CircuitBreaker | HostCircuitBreakers | None = None,
         retry_budget: RetryBudget | None = None,
         clock: Clock | None = None,
         on_event: EventCallback | None = None,
@@ -188,6 +189,7 @@ class ResilientClient:
                 last_exception=last_exc,
             )
 
+        breaker = self._breaker_for(full_url)
         if self.retry_budget is not None:
             self.retry_budget.record_call()
 
@@ -195,7 +197,6 @@ class ResilientClient:
             left = remaining()
             if left is not None and left <= 0:
                 raise deadline_exceeded("no time left before attempt")
-            breaker = self.circuit_breaker
             if breaker is not None and not breaker.allow():
                 wait = breaker.retry_in()
                 raise CircuitOpen(
@@ -233,7 +234,7 @@ class ResilientClient:
                 elapsed = clock.now() - started
                 last_exc, last_response = exc, None
                 deadline_hit = isinstance(exc, TimeoutError) and _expired(guard, remaining())
-                self._report_exception(exc, deadline_hit)
+                self._report_exception(breaker, exc, deadline_hit)
                 if deadline_hit:
                     record(attempt, elapsed, "give_up", "deadline reached mid-attempt", exc=exc)
                     raise deadline_exceeded("deadline reached during attempt") from exc
@@ -255,7 +256,7 @@ class ResilientClient:
                 elapsed = clock.now() - started
                 last_exc, last_response = None, response
                 status = response.status_code
-                self._report_status(status)
+                self._report_status(breaker, status)
                 if not policy.is_retryable_status(status):
                     decision: Decision = "success" if status < 400 else "give_up"
                     reason = "ok" if status < 400 else "non-retryable status"
@@ -267,7 +268,6 @@ class ResilientClient:
                     return self._finish(response, history)
                 delay, reason = self._delay_for_response(attempt, response)
 
-            breaker = self.circuit_breaker
             if breaker is not None and breaker.state == "open":
                 # This attempt's failure tripped the breaker: retrying is
                 # pointless, and sleeping first would only delay the bad news.
@@ -304,14 +304,19 @@ class ResilientClient:
 
         raise AssertionError("unreachable: the last attempt always returns or raises")
 
-    def _report_status(self, status: int) -> None:
+    def _breaker_for(self, url: httpx.URL) -> CircuitBreaker | None:
+        configured = self.circuit_breaker
+        if isinstance(configured, HostCircuitBreakers):
+            return configured.for_host(url.host)
+        return configured
+
+    def _report_status(self, breaker: CircuitBreaker | None, status: int) -> None:
         """Tell the breaker what a response says about the server's health.
 
         Retryable 5xx = failure. 429 = neutral: the server is alive and has
         asked us to slow down, which Retry-After already handles. Anything
         else, 4xx included, means the server is up and answering.
         """
-        breaker = self.circuit_breaker
         if breaker is None:
             return
         if status >= 500 and self.policy.is_retryable_status(status):
@@ -321,8 +326,9 @@ class ResilientClient:
         else:
             breaker.record_success()
 
-    def _report_exception(self, exc: BaseException, deadline_hit: bool) -> None:
-        breaker = self.circuit_breaker
+    def _report_exception(
+        self, breaker: CircuitBreaker | None, exc: BaseException, deadline_hit: bool
+    ) -> None:
         if breaker is None:
             return
         if deadline_hit or self.policy.is_retryable_exception(exc):
