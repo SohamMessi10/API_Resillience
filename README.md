@@ -22,7 +22,7 @@ During an outage, enough clients like that turn a short failure into a long one:
 - **Idempotency safety.** GET, HEAD, OPTIONS, PUT and DELETE are retried. POST and PATCH are retried only with an `Idempotency-Key` header.
 - **`Retry-After`** in delay-seconds and HTTP-date forms, clamped to `max_retry_after`. If the wait does not fit in the remaining deadline, the client fails *now* with `DeadlineExceeded` instead of sleeping only to fail.
 - **Client-side token bucket.** Every attempt takes a token, retries included.
-- **Circuit breaker** (closed / open / half-open): after repeated 5xx or transport failures, calls fail fast with `CircuitOpen` without touching the network. Use one per client (`CircuitBreaker`) or one per host (`HostCircuitBreakers`). By default it opens on consecutive failures; `failure_rate_threshold=` also opens it when the share of failures in a sliding window gets too high, which catches intermittent errors that never line up.
+- **Circuit breaker** (closed / open / half-open): after repeated 5xx or transport failures, calls fail fast with `CircuitOpen` without touching the network. Use one per client (`CircuitBreaker`) or one per host (`HostCircuitBreakers`). By default it opens on consecutive failures; `failure_rate_threshold=` also opens it when the share of failures in a sliding window gets too high, which catches intermittent errors that rarely line up consecutively (see the intermittent-outage run for what that costs).
 - **Retry budget**: retries are capped at a fraction of recent calls over a sliding window.
 - **Injectable clock and RNG.** The test suite never sleeps for real and asserts exact backoff sequences.
 - **Structured per-attempt events** (`AttemptEvent`) passed to a callback and logged on the `resilab` logger at DEBUG.
@@ -274,6 +274,28 @@ What changes when failures are slow:
 - **The budget did nothing here**, because calls rarely got to retry within the 2 s deadline.
 - **This run found a measurement bug.** The mock server stamped each request when it *finished*, so every held request landed 1 s late. The first slow-outage run showed every config at ~200 outage requests and a flat 200 req/s peak. Requests are now bucketed by arrival time, with a regression test, and the numbers above are from the re-run. Fast-outage requests finish within milliseconds, so the shift there is at most a few requests near a bucket edge; those runs were not repeated.
 
+### Intermittent outage
+
+Here the outage fails 60% of requests at random and serves the rest, so a retried call usually succeeds within a few attempts. This run adds `resilient+rate-breaker`: the breaker also opens when half of the last 2 s of calls failed (at least 10 calls). Command: `python -m experiments.outage --repeats 3 --outage-failure-rate 0.6`. Full table: [`experiments/results/intermittent_outage/results.md`](experiments/results/intermittent_outage/results.md).
+
+![Server requests per second over time for each retry strategy when 60% of requests fail during the outage](experiments/results/intermittent_outage/chart.png)
+
+Mean of 3 repeats; selected configs.
+
+| | naive | resilient | + breaker | + budget | + rate breaker |
+|---|---|---|---|---|---|
+| server requests during the 5 s outage | **4,924** | 1,992 | 1,610 | 2,259 | **1,287** |
+| calls started during outage / failed | 1,975 / **0** | 859 / **33** | 1,474 / 805 | 1,376 / 486 | 1,780 / **1,240** |
+| p95 latency, calls started during outage | 84 ms | 1,066 ms | 480 ms | 440 ms | 239 ms |
+| recovery to 90% of baseline success rate | 0 ms | 500 ms | 750 ms | 0 ms | 750 ms |
+
+What a partial failure shows:
+
+- **Retries are what make a partial outage survivable.** With 60% of requests failing, plain resilient lost only 33 of 859 outage-time calls (4%), at 1.15x amplification for the whole run. Naive lost none, but sent 2.5x the load (4,924 requests).
+- **The rate breaker cut load the most among the configs with a deadline (1,287 requests, -35% against resilient), and that is the problem.** Once it opens, it refuses calls that a retry would have rescued: 1,240 of 1,780 outage-time calls failed. A breaker sheds load on the assumption that the dependency is down. Here the dependency was 40% up, and the caller lost most of what it could have had.
+- **The consecutive-count breaker did trip on random failures.** Five failures in a row at a 60% failure rate is a 7.8% chance per run of five attempts, which comes up often over thousands of attempts. It failed 805 calls. The unit test where it never trips uses a strictly alternating pattern, and real random failures are not like that.
+- Which breaker to use depends on what the dependency can take. If 60% failures mean it is overloaded and needs relief, the rate breaker's shedding is the point. If it is a flaky but healthy dependency, retries alone serve users better.
+
 Caveats: client and server run on one machine over localhost, so there is no network latency or variance and they compete for CPU. The server answers outage 503s from middleware almost for free, whereas a real failing service is usually slower and more expensive per request. The closed-loop workload favors strategies that fail slowly; the open-loop run does not, but its per-client in-flight cap limits how much a misbehaving client can send. These numbers show relative behavior, not production capacity.
 
 ## Testing approach
@@ -285,7 +307,7 @@ Caveats: client and server run on one machine over localhost, so there is no net
 - **Integration**: the real FastAPI app runs in-process through `httpx.ASGITransport`, with client and server sharing one `FakeClock`, so server rate limiting and outages also run on fake time.
 - One unit test uses real time (~50 ms) to prove the deadline cuts a hung attempt.
 
-Current suite: **502 tests, all passing in about 2 s** (`pytest -q`, Python 3.12.3; CI also runs 3.11). `pytest --cov` reports 99% line+branch coverage of `resilab` and `mock_server` combined, measured on 2026-12-08. No coverage threshold is enforced.
+Current suite: **508 tests, all passing in about 3 s** (`pytest -q`, Python 3.12.3; CI also runs 3.11). `pytest --cov` reports 99% line+branch coverage of `resilab` and `mock_server` combined, measured on 2026-12-08. No coverage threshold is enforced.
 
 ## Limitations
 

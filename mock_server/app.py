@@ -42,6 +42,9 @@ class OutageRequest(BaseModel):
     # first, like a service that is overloaded rather than cleanly down.
     mode: Literal["fast", "slow"] = "fast"
     slow_delay_s: float = 1.0
+    # Share of requests that fail during the window; the rest are served
+    # normally. Below 1 this is a partial (intermittent) outage.
+    failure_rate: float = 1.0
 
     @model_validator(mode="after")
     def _one_end(self) -> OutageRequest:
@@ -49,6 +52,8 @@ class OutageRequest(BaseModel):
             raise ValueError("give exactly one of until_epoch_ms or duration_s")
         if self.slow_delay_s < 0:
             raise ValueError("slow_delay_s must be >= 0")
+        if not 0 < self.failure_rate <= 1:
+            raise ValueError("failure_rate must be in (0, 1]")
         if self.start_in_s < 0 or (self.duration_s is not None and self.duration_s < 0):
             raise ValueError("times must be >= 0")
         return self
@@ -86,6 +91,9 @@ class ServerState:
         self.fail_counts: Counter[str] = Counter()
         self.outage: tuple[float, float] | None = None  # [start, end) on self.clock
         self.outage_delay = 0.0  # seconds each request is held during a slow outage
+        self.outage_failure_rate = 1.0
+        # Separate from self.rng so a partial outage does not shift /flaky's sequence.
+        self.outage_rng = random.Random(self.seed + 1)
         self.orders: dict[int, dict[str, Any]] = {}
         self.idempotency: dict[str, tuple[bytes, int]] = {}
         self.lost_responses: Counter[str] = Counter()
@@ -154,7 +162,9 @@ def create_app(
         if request.url.path.startswith(ADMIN_PREFIX):
             return await call_next(request)
         arrived_at = state.clock.now()
-        if state.in_outage():
+        if state.in_outage() and (
+            state.outage_failure_rate >= 1 or state.outage_rng.random() < state.outage_failure_rate
+        ):
             if state.outage_delay > 0:
                 await state.clock.sleep(state.outage_delay)
             response: Response = JSONResponse({"error": "outage"}, status_code=503)
@@ -267,7 +277,10 @@ def create_app(
 
     @app.post("/admin/outage")
     async def outage(body: OutageRequest) -> dict[str, float]:
-        """Every non-admin endpoint returns 503 during the window (after a delay if slow)."""
+        """Non-admin endpoints return 503 during the window (after a delay if slow).
+
+        With ``failure_rate`` below 1, only that share of requests fails.
+        """
         now = state.clock.now()
         start = now + body.start_in_s
         if body.duration_s is not None:
@@ -277,6 +290,7 @@ def create_app(
             end = now + (body.until_epoch_ms / 1000 - state.wall_time())
         state.outage = (start, end)
         state.outage_delay = body.slow_delay_s if body.mode == "slow" else 0.0
+        state.outage_failure_rate = body.failure_rate
         return {"starts_in_s": start - now, "ends_in_s": end - now}
 
     @app.post("/admin/reset")

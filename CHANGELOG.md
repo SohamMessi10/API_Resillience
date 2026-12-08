@@ -32,6 +32,8 @@ version in `pyproject.toml` (0.1.0) is the one the first release will carry.
   failures), rate limiting, lost responses and idempotent order creation.
 - Outage experiment (`python -m experiments.outage`) with closed- and
   open-loop workloads, 7 client configs and committed results.
+- Mock-server outages can fail only a share of requests (`failure_rate`);
+  the experiment exposes it as `--outage-failure-rate`.
 - CI: ruff, mypy and pytest on Python 3.11 and 3.12, plus a job that builds
   the package, runs `twine check` and imports the installed wheel.
 - Dependabot for pip and GitHub Actions; pre-commit config.

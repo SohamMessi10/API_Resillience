@@ -61,6 +61,8 @@ class ClientConfig:
     bucket: tuple[float, float] | None  # (rate per second, capacity) per client
     breaker: tuple[int, float] | None = None  # (failure_threshold, recovery_timeout)
     budget: tuple[float, int] | None = None  # (ratio, min_retries) over a 10 s window
+    # Failure-rate rule on top of ``breaker``: (rate threshold, minimum calls, window s).
+    breaker_rate: tuple[float, int, float] | None = None
 
 
 CONFIGS: list[ClientConfig] = [
@@ -140,6 +142,19 @@ CONFIGS: list[ClientConfig] = [
         deadline=2.0,
         bucket=(15.0, 5.0),
         breaker=(5, 1.0),
+    ),
+    ClientConfig(
+        name="resilient+rate-breaker",
+        description=(
+            "resilient + breaker that also opens when half of the last 2 s of calls "
+            "failed (at least 10 calls)"
+        ),
+        policy=lambda rng: RetryPolicy(max_attempts=6, base_delay=0.1, jitter="full", rng=rng),
+        attempt_timeout=2.0,
+        deadline=2.0,
+        bucket=(15.0, 5.0),
+        breaker=(5, 1.0),
+        breaker_rate=(0.5, 10, 2.0),
     ),
 ]
 
@@ -226,6 +241,17 @@ def run_server(port: int) -> Iterator[str]:
 # --------------------------------------------------------------------------- workload
 
 
+def make_breaker(cfg: ClientConfig) -> CircuitBreaker | None:
+    if cfg.breaker is None:
+        return None
+    if cfg.breaker_rate is None:
+        return CircuitBreaker(*cfg.breaker)
+    rate, minimum_calls, window = cfg.breaker_rate
+    return CircuitBreaker(
+        *cfg.breaker, failure_rate_threshold=rate, minimum_calls=minimum_calls, window=window
+    )
+
+
 async def one_call(client: ResilientClient, t0: float) -> CallRecord:
     """Make one logical GET /ok call and record how it ended."""
     start = time.monotonic()
@@ -263,7 +289,7 @@ async def worker(
         attempt_timeout=cfg.attempt_timeout,
         deadline=cfg.deadline,
         rate_limiter=limiter,
-        circuit_breaker=CircuitBreaker(*cfg.breaker) if cfg.breaker else None,
+        circuit_breaker=make_breaker(cfg),
         retry_budget=RetryBudget(*cfg.budget) if cfg.budget else None,
     ) as client:
         # Building an httpx client is not free (SSL context); do it before the
@@ -320,6 +346,7 @@ async def run_config(
     outage_mode: str = "fast",
     slow_delay: float = 1.0,
     workload: Workload | None = None,
+    failure_rate: float = 1.0,
 ) -> dict[str, Any]:
     workload = workload or Workload()
     async with httpx.AsyncClient(base_url=base_url) as admin:
@@ -342,6 +369,7 @@ async def run_config(
                 "duration_s": outage[1] - outage[0],
                 "mode": outage_mode,
                 "slow_delay_s": slow_delay,
+                "failure_rate": failure_rate,
             },
         )
         go.set()
@@ -518,8 +546,13 @@ def fmt(key: str, cell: dict[str, Any]) -> str:
 
 def outage_line(meta: dict[str, Any]) -> str:
     if meta.get("outage_mode") == "slow":
-        return f"- Outage mode: slow (each request held {meta['slow_delay_s']:g} s, then 503)"
-    return "- Outage mode: fast (503 at once)"
+        line = f"- Outage mode: slow (each request held {meta['slow_delay_s']:g} s, then 503)"
+    else:
+        line = "- Outage mode: fast (503 at once)"
+    rate = meta.get("outage_failure_rate", 1.0)
+    if rate < 1:
+        line += f"; intermittent: {rate:.0%} of requests fail, the rest succeed"
+    return line
 
 
 def server_caveat(meta: dict[str, Any]) -> str:
@@ -579,19 +612,10 @@ def plot(meta: dict[str, Any], runs: dict[str, list[dict[str, Any]]], path: Path
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    # Reference palette (dataviz skill), categorical slots 1-8 in fixed order.
-    colors = [
-        "#257de0",
-        "#f47230",
-        "#00b894",
-        "#f2a600",
-        "#ee7fac",
-        "#008a17",
-        "#6a4ce2",
-        "#ec4647",
-    ]
-    if len(runs) > len(colors):
-        raise ValueError(f"plot supports at most {len(colors)} configs, got {len(runs)}")
+    # Small multiples: every panel is titled with its config, so colour carries
+    # no identity. One series colour (reference palette slot 1) for all panels
+    # keeps them comparable and removes any cap on the number of configs.
+    color = "#257de0"
     text, text2, grid, shade = "#191919", "#666666", "#e5e5e5", "#efefef"
 
     names = list(runs)
@@ -602,10 +626,11 @@ def plot(meta: dict[str, Any], runs: dict[str, list[dict[str, Any]]], path: Path
         sharex=True,
         sharey=True,
         squeeze=False,
+        layout="constrained",  # unlike tight_layout, makes room for the suptitle
     )
     axes = axes[:, 0]
     ymax = max(b["total"] for rs in runs.values() for b in rs[0]["timeline"]) * 4 * 1.1
-    for ax, name, color in zip(axes, names, colors[: len(names)], strict=True):
+    for ax, name in zip(axes, names, strict=True):
         timeline = runs[name][0]["timeline"]
         xs = [b["t"] for b in timeline]
         ys = [b["total"] * (1000 / BUCKET_MS) for b in timeline]
@@ -622,26 +647,16 @@ def plot(meta: dict[str, Any], runs: dict[str, list[dict[str, Any]]], path: Path
         ax.set_title(
             f"{name}  ·  amplification {amp:.2f}x", loc="left", color=text, fontsize=10, pad=4
         )
-    axes[0].text(
-        sum(meta["outage_s"]) / 2,
-        ymax * 0.97,
-        "outage",
-        ha="center",
-        va="top",
-        color=text2,
-        fontsize=9,
-    )
     axes[-1].set_xlabel("seconds since start of run", color=text2, fontsize=9)
     fig.supylabel("server requests / s (250 ms buckets)", color=text2, fontsize=9)
     fig.suptitle(
         f"Server load during a {meta['outage_s'][1] - meta['outage_s'][0]:g} s outage, "
-        f"{meta['clients']} clients (repeat 1 of {meta['repeats']})",
+        f"{meta['clients']} clients (repeat 1 of {meta['repeats']}; shaded: outage)",
         color=text,
         fontsize=12,
         x=0.02,
         ha="left",
     )
-    fig.tight_layout()
     fig.savefig(path, dpi=150, facecolor="white")
     plt.close(fig)
 
@@ -667,6 +682,7 @@ async def main_async(args: argparse.Namespace) -> None:
                     outage_mode=args.outage_mode,
                     slow_delay=args.slow_delay,
                     workload=workload,
+                    failure_rate=args.outage_failure_rate,
                 )
                 runs[cfg.name].append(result)
                 print(
@@ -695,6 +711,7 @@ async def main_async(args: argparse.Namespace) -> None:
         "rate_per_client": workload.rate if workload.kind == "open" else None,
         "max_in_flight": workload.max_in_flight if workload.kind == "open" else None,
         "outage_mode": args.outage_mode,
+        "outage_failure_rate": args.outage_failure_rate,
         "slow_delay_s": args.slow_delay if args.outage_mode == "slow" else None,
     }
     out = Path(args.out)
@@ -730,6 +747,12 @@ def main() -> None:
         help="fast: 503 at once; slow: hold each request --slow-delay seconds, then 503",
     )
     parser.add_argument("--slow-delay", type=float, default=1.0)
+    parser.add_argument(
+        "--outage-failure-rate",
+        type=float,
+        default=1.0,
+        help="share of requests that fail during the outage (below 1: intermittent)",
+    )
     parser.add_argument("--workload", choices=["closed", "open"], default="closed")
     parser.add_argument(
         "--rate", type=float, default=8.0, help="open loop: calls per second per client"
@@ -740,6 +763,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.rate <= 0 or args.max_in_flight < 1:
         parser.error("--rate must be > 0 and --max-in-flight >= 1")
+    if not 0 < args.outage_failure_rate <= 1:
+        parser.error("--outage-failure-rate must be in (0, 1]")
     if args.slow_delay < 0:
         parser.error("--slow-delay must be >= 0")
     if not 0 <= args.outage_start < args.outage_end <= args.duration:

@@ -107,3 +107,11 @@ def test_server_caveat_matches_the_outage_mode() -> None:
     assert "answering 503 from middleware" in server_caveat({"outage_mode": "fast"})
     slow = server_caveat({"outage_mode": "slow", "slow_delay_s": 1.0})
     assert "holds each request 1 s" in slow
+
+
+def test_outage_line_names_an_intermittent_failure_rate() -> None:
+    line = outage_line({"outage_mode": "fast", "outage_failure_rate": 0.6})
+    assert line == (
+        "- Outage mode: fast (503 at once); intermittent: 60% of requests fail, the rest succeed"
+    )
+    assert "intermittent" not in outage_line({"outage_mode": "fast", "outage_failure_rate": 1.0})
