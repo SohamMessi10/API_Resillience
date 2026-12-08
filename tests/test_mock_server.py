@@ -243,3 +243,17 @@ async def test_fast_outage_after_slow_one_has_no_delay(
 async def test_outage_rejects_negative_slow_delay(http: httpx.AsyncClient) -> None:
     body = {"duration_s": 5, "mode": "slow", "slow_delay_s": -1}
     assert (await http.post("/admin/outage", json=body)).status_code == 422
+
+
+async def test_timeline_records_arrival_time_not_completion(
+    http: httpx.AsyncClient, clock: FakeClock
+) -> None:
+    # A request held by a slow outage belongs to the bucket it arrived in.
+    # Recording at completion shifted every held request by the delay, which
+    # pushed load out of the outage window in the slow-outage experiment.
+    await http.post("/admin/outage", json={"duration_s": 5, "mode": "slow", "slow_delay_s": 1.0})
+    assert (await http.get("/ok")).status_code == 503
+    assert clock.now() == pytest.approx(1.0)
+    await http.get("/slow", params={"delay": 0.0})  # arrives at t=1, held again
+    buckets = (await http.get("/admin/timeline", params={"bucket_ms": 1000})).json()["buckets"]
+    assert [b["total"] for b in buckets] == [1, 1]
