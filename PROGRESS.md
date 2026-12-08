@@ -2,7 +2,7 @@
 
 PROJECT: API Resilience Lab
 CURRENT VERSION: 0.1.0
-CURRENT PHASE / STATUS: Tier 1 (core library) VERIFIED. Tier 2 (mock server, CI, example) next.
+CURRENT PHASE / STATUS: Tier 1 (core library) and Tier 2 (mock server, CI config, example) VERIFIED locally. Tier 3 (outage experiment) next. CI workflow has not run on GitHub yet.
 
 ARCHITECTURE:
 1. `resilab.ResilientClient` wraps `httpx.AsyncClient` and runs the retry loop.
@@ -14,6 +14,7 @@ ARCHITECTURE:
 TECH STACK (pinned in pyproject.toml, versions checked on PyPI 2026-12-08):
 - Python 3.12.3 locally (requires-python >= 3.11)
 - httpx 0.29.0 (runtime dependency)
+- fastapi 0.165.2 (starlette 1.10.0, pydantic 2.14.4), uvicorn 0.56.0 (mock server)
 - pytest 9.2.0, pytest-asyncio 1.5.0 (asyncio_mode=auto), pytest-cov 7.1.0, ruff 0.17.6
 - setuptools 84.2.1 (build backend)
 
@@ -24,9 +25,13 @@ COMPLETED:
 - RetryPolicy: exponential backoff, full / equal / no jitter, status + exception + method classification. VERIFIED
 - TokenBucket: continuous refill, FIFO lock, max_wait, try_acquire. VERIFIED
 - ResilientClient: retry loop, idempotency gating, overall deadline, Retry-After, rate-limiter hookup, events, logging. VERIFIED
+- Mock server (`mock_server.create_app`): /ok, /status/{code}, /slow, /flaky, /fail-then-ok, /limited, POST /orders (+ lose_first_n), /orders/count, /admin/outage, /admin/stats, /admin/timeline, /admin/reset. VERIFIED (in-process tests + manual uvicorn run)
+- Integration tests: client + server in-process with one shared FakeClock (spec items 15-18). VERIFIED
+- CI workflow (.github/workflows/ci.yml, Python 3.11 + 3.12). IMPLEMENTED (not yet run on GitHub; both versions pass locally)
+- examples/quickstart.py. VERIFIED (run against uvicorn on localhost)
 
 NEXT:
-- Tier 2: FastAPI mock server + integration tests, GitHub Actions CI, quickstart example.
+- Tier 3: outage load experiment over real sockets, measured results, README.
 
 KNOWN BUGS: none known.
 
@@ -45,6 +50,11 @@ DECISIONS + WHY:
 - Retryable exceptions: ConnectError, ReadError, WriteError, RemoteProtocolError and all four httpx timeouts. Verified class names against httpx 0.29.0.
 - Per-attempt timeout is `min(attempt_timeout, remaining)`; because httpx applies it per phase, the client also wraps each attempt in `clock.timeout(remaining)` (asyncio.timeout for RealClock, no-op for FakeClock).
 - A failing `on_event` callback is logged and ignored, so metrics problems cannot fail requests.
+- Integration tests use httpx.ASGITransport (verified to work with AsyncClient in httpx 0.29.0). Client and server share one FakeClock, so a client Retry-After sleep moves server time and refills the server's bucket deterministically.
+- Mock server reuses resilab.TokenBucket (try_acquire) for /limited.
+- Outage requests may set `start_in_s` so the experiment schedules the outage on the server's clock rather than racing an admin call.
+- POST /orders?lose_first_n=N commits the order, then replaces the response with 503: the exact case where retrying without a key duplicates work.
+- Actions pinned to actions/checkout@v7 and actions/setup-python@v7 (latest major tags per git ls-remote, 2026-12-08).
 - httpx is pinned exactly (==0.29.0) as the handoff asked; a published library would normally use a compatible range.
 
 ENVIRONMENT VARIABLES: none
@@ -53,9 +63,11 @@ COMMANDS VERIFIED:
 - `python3.12 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"`
 - `ruff check .` and `ruff format --check .`: clean
 - `pytest -q`: 357 passed (Tier 1, 2026-12-08)
+- `pytest -q`: 394 passed on Python 3.12.3 and on Python 3.11.18 (Tier 2, 2026-12-08)
+- `uvicorn mock_server.app:app --port 8000` + `python examples/quickstart.py`: ran, outputs 200 after 3 attempts and 1 order
 - `pytest --cov`: 97% line+branch coverage of src/resilab (Tier 1)
 
-LAST VERIFIED WORKING STATE: see `git log -1` on this commit (Tier 1 complete, 2026-12-08)
+LAST VERIFIED WORKING STATE: see `git log -1` on this commit (Tier 2 complete, 2026-12-08)
 
 CONCEPTS TO REVIEW:
 - Full jitter vs equal jitter vs no jitter; why synchronized retries cause load spikes.
