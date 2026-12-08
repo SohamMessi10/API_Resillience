@@ -87,7 +87,17 @@ uvicorn mock_server.app:app --port 8000
 python examples/quickstart.py
 ```
 
-Run the outage experiment (about 7 minutes; it starts its own server):
+Two more examples run the mock server in-process, so they need no second terminal. Each takes about 3 s:
+
+```bash
+python -m examples.circuit_breaker   # fails fast during an outage, probes, recovers
+```
+
+```bash
+python -m examples.retry_budget      # 160 vs 51 requests to a failing server
+```
+
+Run the outage experiment (about 8 minutes for 7 configs x 3 repeats; it starts its own server):
 
 ```bash
 python -m experiments.outage --repeats 3
