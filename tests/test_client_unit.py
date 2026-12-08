@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import random
+import time
 
 import httpx
 import pytest
 
-from resilab import FakeClock, ResilientClient, RetriesExhausted, RetryPolicy, attempt_history
+from resilab import (
+    DeadlineExceeded,
+    FakeClock,
+    ResilientClient,
+    RetriesExhausted,
+    RetryPolicy,
+    attempt_history,
+)
 from resilab.events import AttemptEvent
 
 from .conftest import make_client
@@ -241,3 +250,122 @@ def test_client_and_kwargs_are_mutually_exclusive() -> None:
 
     with pytest.raises(TypeError):
         ResilientClient(client=httpx.AsyncClient(), base_url="http://x")
+
+
+# 5/6. Deadline.
+def latency_handler(clock: FakeClock, rng: random.Random, fail_rate: float = 0.6):
+    """Simulates a slow, flaky server on fake time, honoring httpx's read timeout."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        latency = rng.uniform(0, 1.5)
+        timeout = request.extensions["timeout"]["read"]
+        if latency > timeout:
+            clock.advance(timeout)
+            raise httpx.ReadTimeout("simulated", request=request)
+        clock.advance(latency)
+        return httpx.Response(503 if rng.random() < fail_rate else 200)
+
+    return handler
+
+
+@pytest.mark.parametrize("seed", range(200))
+async def test_total_elapsed_never_exceeds_deadline(seed: int) -> None:
+    rng = random.Random(seed)
+    clock = FakeClock()
+    deadline = rng.uniform(0.5, 4.0)
+    policy = RetryPolicy(max_attempts=10, base_delay=0.2, rng=random.Random(seed))
+    async with ResilientClient(
+        policy=policy,
+        clock=clock,
+        attempt_timeout=1.0,
+        deadline=deadline,
+        transport=httpx.MockTransport(latency_handler(clock, rng)),
+    ) as client:
+        try:
+            response = await client.get("http://test/x")
+        except (DeadlineExceeded, RetriesExhausted):
+            pass
+        else:
+            assert response.status_code in (200, 503)
+    assert clock.now() <= deadline + 1e-9
+
+
+async def test_attempt_timeout_shrinks_to_remaining_deadline() -> None:
+    client, script, _ = make_client([503, 503, 200], jitter="none", base_delay=0.5)
+    client.attempt_timeout = 10.0
+    async with client:
+        await client.get("/thing", deadline=2.0)
+    reads = [r.extensions["timeout"]["read"] for r in script.requests]
+    assert reads == pytest.approx([2.0, 1.5, 0.5])
+
+
+async def test_backoff_that_cannot_fit_raises_before_sleeping() -> None:
+    events: list[AttemptEvent] = []
+    client, script, clock = make_client([503], events=events, jitter="none", base_delay=1.0)
+    async with client:
+        with pytest.raises(DeadlineExceeded) as info:
+            await client.get("/thing", deadline=0.5)
+    assert script.calls == 1
+    assert clock.sleeps == []
+    assert info.value.last_response is not None
+    assert info.value.last_response.status_code == 503
+    assert events[-1].decision == "give_up"
+    assert "does not fit" in events[-1].reason
+
+
+async def test_deadline_exceeded_chains_last_transport_error() -> None:
+    client, _, _ = make_client([httpx.ConnectError("down")], jitter="none", base_delay=1.0)
+    async with client:
+        with pytest.raises(DeadlineExceeded) as info:
+            await client.get("/thing", deadline=1.5)
+    err = info.value
+    assert err.attempts == 2
+    assert isinstance(err.__cause__, httpx.ConnectError)
+    assert err.last_response is None
+
+
+async def test_client_default_deadline_and_per_call_override() -> None:
+    clock = FakeClock()
+    script_calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal script_calls
+        script_calls += 1
+        return httpx.Response(503)
+
+    policy = RetryPolicy(jitter="none", base_delay=1.0, max_attempts=10)
+    async with ResilientClient(
+        policy=policy, clock=clock, deadline=1.5, transport=httpx.MockTransport(handler)
+    ) as client:
+        with pytest.raises(DeadlineExceeded):
+            await client.get("http://test/")
+        assert script_calls == 2  # sleep 1.0 fits, sleep 2.0 does not
+        script_calls = 0
+        with pytest.raises(DeadlineExceeded):
+            await client.get("http://test/", deadline=3.5)
+        assert script_calls == 3
+
+
+@pytest.mark.parametrize("bad", [0, -1])
+async def test_non_positive_deadline_rejected(bad: float) -> None:
+    client, _, _ = make_client([200])
+    async with client:
+        with pytest.raises(ValueError):
+            await client.get("/thing", deadline=bad)
+    with pytest.raises(ValueError):
+        ResilientClient(deadline=bad)
+
+
+async def test_real_clock_deadline_cuts_a_hung_attempt() -> None:
+    # The one unit test that uses real time (~50 ms): proves the deadline bounds
+    # an attempt even when the transport ignores httpx's per-phase timeout.
+    async def hang(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(5)
+        return httpx.Response(200)
+
+    async with ResilientClient(transport=httpx.MockTransport(hang)) as client:
+        started = time.perf_counter()
+        with pytest.raises(DeadlineExceeded) as info:
+            await client.get("http://test/", deadline=0.05)
+    assert time.perf_counter() - started < 1.0
+    assert info.value.history[-1].reason == "deadline reached mid-attempt"

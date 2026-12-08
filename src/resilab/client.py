@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 
 from resilab.clock import Clock, RealClock
-from resilab.errors import RetriesExhausted
+from resilab.errors import DeadlineExceeded, RetriesExhausted
 from resilab.events import AttemptEvent, Decision, EventCallback
 from resilab.policy import RetryPolicy
 
@@ -37,6 +37,8 @@ class ResilientClient:
     * retryable transport error with no attempts left: :class:`RetriesExhausted`
       (``__cause__`` is the last error).
     * non-retryable exception: re-raised unchanged after one attempt.
+    * overall deadline spent, or the next delay would not fit in it:
+      :class:`DeadlineExceeded`, raised before sleeping.
 
     Every returned response carries its attempt history; read it with
     :func:`attempt_history`.
@@ -47,6 +49,7 @@ class ResilientClient:
         *,
         policy: RetryPolicy | None = None,
         attempt_timeout: float = 10.0,
+        deadline: float | None = None,
         clock: Clock | None = None,
         on_event: EventCallback | None = None,
         client: httpx.AsyncClient | None = None,
@@ -57,7 +60,10 @@ class ResilientClient:
         if client is not None and client_kwargs:
             raise TypeError("pass either client= or httpx.AsyncClient kwargs, not both")
         self.policy = policy or RetryPolicy()
+        if deadline is not None and deadline <= 0:
+            raise ValueError("deadline must be > 0")
         self.attempt_timeout = attempt_timeout
+        self.deadline = deadline
         self._clock: Clock = clock or RealClock()
         self._on_event = on_event
         self._owns_client = client is None
@@ -73,13 +79,37 @@ class ResilientClient:
         if self._owns_client:
             await self._client.aclose()
 
-    async def request(self, method: str, url: httpx.URL | str, **kwargs: Any) -> httpx.Response:
+    async def request(
+        self,
+        method: str,
+        url: httpx.URL | str,
+        *,
+        deadline: float | None = None,
+        **kwargs: Any,
+    ) -> httpx.Response:
+        """Send a request with retries.
+
+        ``deadline`` is the total budget in seconds for every attempt and every
+        sleep together (defaults to the client's ``deadline``; ``None`` means
+        no overall limit). Each attempt's timeout is
+        ``min(attempt_timeout, remaining)``.
+        """
         if "timeout" in kwargs:
-            raise TypeError("use attempt_timeout on the client instead of timeout=")
+            raise TypeError("use attempt_timeout / deadline instead of timeout=")
         method = method.upper()
         policy = self.policy
+        clock = self._clock
         history: list[AttemptEvent] = []
         url_text = str(self._client.base_url.join(url)) if self._client.base_url else str(url)
+        budget = self.deadline if deadline is None else deadline
+        if budget is not None and budget <= 0:
+            raise ValueError("deadline must be > 0")
+        deadline_at = None if budget is None else clock.now() + budget
+        last_response: httpx.Response | None = None
+        last_exc: BaseException | None = None
+
+        def remaining() -> float | None:
+            return None if deadline_at is None else deadline_at - clock.now()
 
         def record(
             attempt: int,
@@ -106,14 +136,38 @@ class ResilientClient:
             if self._on_event is not None:
                 self._on_event(event)
 
+        def deadline_exceeded(message: str) -> DeadlineExceeded:
+            return DeadlineExceeded(
+                f"{method} {url_text}: {message} (deadline {budget}s, {len(history)} attempt(s))",
+                history,
+                last_response=last_response,
+                last_exception=last_exc,
+            )
+
         for attempt in range(1, policy.max_attempts + 1):
-            started = self._clock.now()
+            left = remaining()
+            if left is not None and left <= 0:
+                raise deadline_exceeded("no time left before attempt")
+            timeout = self.attempt_timeout if left is None else min(self.attempt_timeout, left)
+
+            started = clock.now()
             try:
-                response = await self._client.request(
-                    method, url, timeout=self.attempt_timeout, **kwargs
-                )
+                if left is None:
+                    response = await self._client.request(method, url, timeout=timeout, **kwargs)
+                else:
+                    # httpx applies the timeout per phase (connect, write, read),
+                    # so one attempt could exceed it; this bounds the whole attempt.
+                    async with clock.timeout(left):
+                        response = await self._client.request(
+                            method, url, timeout=timeout, **kwargs
+                        )
             except Exception as exc:
-                elapsed = self._clock.now() - started
+                elapsed = clock.now() - started
+                last_exc, last_response = exc, None
+                deadline_hit = deadline_at is not None and clock.now() >= deadline_at
+                if isinstance(exc, TimeoutError) and deadline_hit:
+                    record(attempt, elapsed, "give_up", "deadline reached mid-attempt", exc=exc)
+                    raise deadline_exceeded("deadline reached during attempt") from exc
                 if not policy.is_retryable_exception(exc):
                     record(attempt, elapsed, "give_up", "non-retryable exception", exc=exc)
                     raise
@@ -126,24 +180,31 @@ class ResilientClient:
                         last_exception=exc,
                     ) from exc
                 delay = policy.backoff(attempt)
-                record(attempt, elapsed, "retry", type(exc).__name__, exc=exc, delay=delay)
-                await self._clock.sleep(delay)
-                continue
+                reason = type(exc).__name__
+                status = None
+            else:
+                elapsed = clock.now() - started
+                last_exc, last_response = None, response
+                status = response.status_code
+                if not policy.is_retryable_status(status):
+                    decision: Decision = "success" if status < 400 else "give_up"
+                    reason = "ok" if status < 400 else "non-retryable status"
+                    record(attempt, elapsed, decision, reason, status=status)
+                    return self._finish(response, history)
+                stop = self._stop_reason(attempt, method, kwargs)
+                if stop:
+                    record(attempt, elapsed, "give_up", stop, status=status)
+                    return self._finish(response, history)
+                delay = policy.backoff(attempt)
+                reason = f"status {status}"
 
-            elapsed = self._clock.now() - started
-            status = response.status_code
-            if not policy.is_retryable_status(status):
-                decision: Decision = "success" if status < 400 else "give_up"
-                reason = "ok" if status < 400 else "non-retryable status"
-                record(attempt, elapsed, decision, reason, status=status)
-                return self._finish(response, history)
-            stop = self._stop_reason(attempt, method, kwargs)
-            if stop:
-                record(attempt, elapsed, "give_up", stop, status=status)
-                return self._finish(response, history)
-            delay = policy.backoff(attempt)
-            record(attempt, elapsed, "retry", f"status {status}", status=status, delay=delay)
-            await self._clock.sleep(delay)
+            left = remaining()
+            if left is not None and delay >= left:
+                why = f"{reason}; delay {delay:.3f}s does not fit in remaining {max(left, 0):.3f}s"
+                record(attempt, elapsed, "give_up", why, status=status, exc=last_exc)
+                raise deadline_exceeded(why) from last_exc
+            record(attempt, elapsed, "retry", reason, status=status, exc=last_exc, delay=delay)
+            await clock.sleep(delay)
 
         raise AssertionError("unreachable: the last attempt always returns or raises")
 
