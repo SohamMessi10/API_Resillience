@@ -2,7 +2,7 @@
 
 PROJECT: API Resilience Lab
 CURRENT VERSION: 0.1.0
-CURRENT PHASE / STATUS: Tier 1 (core library) and Tier 2 (mock server, CI config, example) VERIFIED locally. Tier 3 (outage experiment) next. CI workflow has not run on GitHub yet.
+CURRENT PHASE / STATUS: Tiers 1-3 VERIFIED locally (library, mock server, experiment, README). Tier 4 (circuit breaker, retry budget) not started. CI workflow has not run on GitHub yet: nothing has been pushed.
 
 ARCHITECTURE:
 1. `resilab.ResilientClient` wraps `httpx.AsyncClient` and runs the retry loop.
@@ -29,11 +29,15 @@ COMPLETED:
 - Integration tests: client + server in-process with one shared FakeClock (spec items 15-18). VERIFIED
 - CI workflow (.github/workflows/ci.yml, Python 3.11 + 3.12). IMPLEMENTED (not yet run on GitHub; both versions pass locally)
 - examples/quickstart.py. VERIFIED (run against uvicorn on localhost)
+- Outage experiment (`python -m experiments.outage`): uvicorn subprocess, 50 clients, 4 configs, 3 repeats. VERIFIED (ran 2026-12-08; results committed in experiments/results/)
+- README with design decisions and measured results; usage snippet run against the mock server. VERIFIED
 
 NEXT:
-- Tier 3: outage load experiment over real sockets, measured results, README.
+- Soham: decide whether to push to GitHub (pushing was blocked in this session pending approval). Then confirm CI passes.
+- Tier 4 (optional): circuit breaker on the injectable clock, then re-run the experiment; retry budget.
 
-KNOWN BUGS: none known.
+KNOWN BUGS:
+- Deadline overshoot under event-loop load: in the experiment, the slowest call under a 2.000 s deadline took up to 2.046 s (50 clients + server on 4 CPUs). Inherent to cooperative scheduling; documented, not fixed.
 
 TECHNICAL DEBT:
 - Retried requests are rebuilt from the original kwargs each attempt; streaming (generator) bodies cannot be replayed and are not supported for retries.
@@ -55,6 +59,9 @@ DECISIONS + WHY:
 - Outage requests may set `start_in_s` so the experiment schedules the outage on the server's clock rather than racing an admin call.
 - POST /orders?lose_first_n=N commits the order, then replaces the response with 503: the exact case where retrying without a key duplicates work.
 - Actions pinned to actions/checkout@v7 and actions/setup-python@v7 (latest major tags per git ls-remote, 2026-12-08).
+- Experiment: clients are built before t0 behind an asyncio.Barrier; httpx.AsyncClient construction (SSL context) otherwise showed up as ~0.5 s of missing load at the start of each run (seen in a smoke run, fixed before the measured runs).
+- Experiment adds a 4th config (full jitter without deadline or bucket) to separate the effect of jitter from the deadline and bucket.
+- Experiment chart: small multiples (one panel per config, shared axes) instead of 4 overlapping lines; colors from the dataviz skill's reference palette.
 - httpx is pinned exactly (==0.29.0) as the handoff asked; a published library would normally use a compatible range.
 
 ENVIRONMENT VARIABLES: none
@@ -65,9 +72,11 @@ COMMANDS VERIFIED:
 - `pytest -q`: 357 passed (Tier 1, 2026-12-08)
 - `pytest -q`: 394 passed on Python 3.12.3 and on Python 3.11.18 (Tier 2, 2026-12-08)
 - `uvicorn mock_server.app:app --port 8000` + `python examples/quickstart.py`: ran, outputs 200 after 3 attempts and 1 order
+- `python -m experiments.outage --repeats 3`: completed in about 5 min (2026-12-08 04:43 UTC)
+- `pytest -q`: 399 passed; `pytest --cov`: 97% line+branch over resilab + mock_server (Tier 3)
 - `pytest --cov`: 97% line+branch coverage of src/resilab (Tier 1)
 
-LAST VERIFIED WORKING STATE: see `git log -1` on this commit (Tier 2 complete, 2026-12-08)
+LAST VERIFIED WORKING STATE: see `git log -1` on this commit (Tier 3 complete, 2026-12-08)
 
 CONCEPTS TO REVIEW:
 - Full jitter vs equal jitter vs no jitter; why synchronized retries cause load spikes.
