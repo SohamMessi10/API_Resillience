@@ -470,8 +470,14 @@ def plot(meta: dict[str, Any], runs: dict[str, list[dict[str, Any]]], path: Path
 
     names = list(runs)
     fig, axes = plt.subplots(
-        len(names), 1, figsize=(9, 2.1 * len(names) + 0.8), sharex=True, sharey=True
+        len(names),
+        1,
+        figsize=(9, 2.1 * len(names) + 0.8),
+        sharex=True,
+        sharey=True,
+        squeeze=False,
     )
+    axes = axes[:, 0]
     ymax = max(b["total"] for rs in runs.values() for b in rs[0]["timeline"]) * 4 * 1.1
     for ax, name, color in zip(axes, names, colors, strict=False):
         timeline = runs[name][0]["timeline"]
