@@ -23,10 +23,14 @@ dev = [
     "pytest-asyncio==1.5.0",
     "pytest-cov==7.1.0",
     "ruff==0.17.6",
+    "mypy==2.4.1",
 ]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+resilab = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -41,6 +45,15 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src", "mock_server", "experiments", "tests", "examples"]
+
+[[tool.mypy.overrides]]
+module = ["matplotlib", "matplotlib.*"]
+ignore_missing_imports = true
 
 [tool.coverage.run]
 source = ["resilab", "mock_server"]

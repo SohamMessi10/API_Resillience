@@ -1,5 +1,7 @@
 """Pure metric helpers of the outage experiment (no server, no network)."""
 
+from typing import Any
+
 import pytest
 
 from experiments.outage import METRIC_ROWS, CallRecord, aggregate, fmt, percentile, recovery_time
@@ -38,7 +40,7 @@ def test_recovery_time_none_without_baseline_or_recovery() -> None:
 
 def test_aggregate_reports_mean_and_range() -> None:
     keys = [key for key, _ in METRIC_ROWS]
-    runs = [dict.fromkeys(keys, 1.0), dict.fromkeys(keys, 3.0)]
+    runs: list[dict[str, Any]] = [dict.fromkeys(keys, 1.0), dict.fromkeys(keys, 3.0)]
     runs[1]["recovery_time_s"] = None
     agg = aggregate(runs)
     assert agg["server_requests"] == {"mean": 2.0, "min": 1.0, "max": 3.0, "n": 2}

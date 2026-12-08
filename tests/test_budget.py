@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 
 from resilab.budget import RetryBudget
@@ -50,6 +52,6 @@ def test_old_calls_stop_counting() -> None:
 @pytest.mark.parametrize(
     "kwargs", [{"ratio": -0.1}, {"min_retries": -1}, {"window": 0}, {"window": -1}]
 )
-def test_invalid_config(kwargs: dict) -> None:
+def test_invalid_config(kwargs: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
         RetryBudget(**kwargs)

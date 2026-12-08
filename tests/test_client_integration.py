@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import random
 from collections.abc import AsyncIterator
+from typing import Any
 
 import httpx
 import pytest
@@ -38,8 +39,9 @@ async def client(app: FastAPI, clock: FakeClock) -> AsyncIterator[ResilientClien
         yield c
 
 
-async def server_stats(client: ResilientClient) -> dict:
-    return (await client.get("/admin/stats")).json()
+async def server_stats(client: ResilientClient) -> dict[str, Any]:
+    stats: dict[str, Any] = (await client.get("/admin/stats")).json()
+    return stats
 
 
 # 15.
@@ -92,7 +94,8 @@ async def test_client_honors_server_retry_after_on_limited(clock: FakeClock) -> 
 
 # 17. Idempotency keys make the retried POST safe.
 async def order_count(client: ResilientClient) -> int:
-    return (await client.get("/orders/count")).json()["count"]
+    count: int = (await client.get("/orders/count")).json()["count"]
+    return count
 
 
 async def test_retried_post_with_key_creates_exactly_one_order(client: ResilientClient) -> None:
@@ -148,6 +151,7 @@ async def test_outage_fails_cleanly_within_deadline_then_recovers(clock: FakeClo
             await client.get("/ok")
         assert clock.now() - started <= 3.0
         assert all(e.status == 503 for e in info.value.history)
+        assert info.value.last_response is not None
         assert info.value.last_response.status_code == 503
 
         clock.advance(10 - clock.now())

@@ -176,7 +176,7 @@ async def test_outage_until_epoch_and_delayed_start(clock: FakeClock) -> None:
         {"duration_s": 1, "start_in_s": -1},
     ],
 )
-async def test_outage_rejects_bad_bodies(http: httpx.AsyncClient, body: dict) -> None:
+async def test_outage_rejects_bad_bodies(http: httpx.AsyncClient, body: dict[str, float]) -> None:
     assert (await http.post("/admin/outage", json=body)).status_code == 422
 
 
