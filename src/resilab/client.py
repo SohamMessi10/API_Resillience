@@ -10,8 +10,9 @@ from typing import Any
 
 import httpx
 
+from resilab.breaker import CircuitBreaker
 from resilab.clock import Clock, RealClock
-from resilab.errors import DeadlineExceeded, RetriesExhausted
+from resilab.errors import CircuitOpen, DeadlineExceeded, RetriesExhausted
 from resilab.events import AttemptEvent, Decision, EventCallback
 from resilab.policy import RetryPolicy
 from resilab.ratelimit import TokenBucket
@@ -58,6 +59,9 @@ class ResilientClient:
     * overall deadline spent, or the next delay would not fit in it:
       :class:`DeadlineExceeded`, raised before sleeping.
 
+    With a ``circuit_breaker``, an open circuit raises :class:`CircuitOpen`
+    before any request is sent, including between retries of one call.
+
     With a ``rate_limiter``, a token is taken before every attempt, retries
     included. The wait counts against the deadline.
 
@@ -72,6 +76,7 @@ class ResilientClient:
         attempt_timeout: float = 10.0,
         deadline: float | None = None,
         rate_limiter: TokenBucket | None = None,
+        circuit_breaker: CircuitBreaker | None = None,
         clock: Clock | None = None,
         on_event: EventCallback | None = None,
         wall_time: Callable[[], float] = time.time,
@@ -88,6 +93,7 @@ class ResilientClient:
         self.attempt_timeout = attempt_timeout
         self.deadline = deadline
         self.rate_limiter = rate_limiter
+        self.circuit_breaker = circuit_breaker
         self._clock: Clock = clock or RealClock()
         self._on_event = on_event
         self._wall_time = wall_time
@@ -172,15 +178,30 @@ class ResilientClient:
             left = remaining()
             if left is not None and left <= 0:
                 raise deadline_exceeded("no time left before attempt")
+            breaker = self.circuit_breaker
+            if breaker is not None and not breaker.allow():
+                wait = breaker.retry_in()
+                raise CircuitOpen(
+                    f"{method} {url_text}: circuit open, next probe in {wait:.3f}s "
+                    f"({len(history)} attempt(s) made)",
+                    history,
+                    last_response=last_response,
+                    last_exception=last_exc,
+                    retry_in=wait,
+                )
             if self.rate_limiter is not None:
                 # Every attempt spends a token, retries included: a retry is
                 # real load on the server, so it must count against the budget.
                 try:
                     await self.rate_limiter.acquire(max_wait=left)
                 except TimeoutError:
+                    if breaker is not None:
+                        breaker.record_neutral()
                     raise deadline_exceeded("rate-limit wait exceeds remaining deadline") from None
                 left = remaining()
                 if left is not None and left <= 0:
+                    if breaker is not None:
+                        breaker.record_neutral()
                     raise deadline_exceeded("no time left after rate-limit wait")
             timeout = self.attempt_timeout if left is None else min(self.attempt_timeout, left)
 
@@ -194,7 +215,9 @@ class ResilientClient:
             except Exception as exc:
                 elapsed = clock.now() - started
                 last_exc, last_response = exc, None
-                if isinstance(exc, TimeoutError) and _expired(guard, remaining()):
+                deadline_hit = isinstance(exc, TimeoutError) and _expired(guard, remaining())
+                self._report_exception(exc, deadline_hit)
+                if deadline_hit:
                     record(attempt, elapsed, "give_up", "deadline reached mid-attempt", exc=exc)
                     raise deadline_exceeded("deadline reached during attempt") from exc
                 if not policy.is_retryable_exception(exc):
@@ -215,6 +238,7 @@ class ResilientClient:
                 elapsed = clock.now() - started
                 last_exc, last_response = None, response
                 status = response.status_code
+                self._report_status(status)
                 if not policy.is_retryable_status(status):
                     decision: Decision = "success" if status < 400 else "give_up"
                     reason = "ok" if status < 400 else "non-retryable status"
@@ -226,6 +250,20 @@ class ResilientClient:
                     return self._finish(response, history)
                 delay, reason = self._delay_for_response(attempt, response)
 
+            breaker = self.circuit_breaker
+            if breaker is not None and breaker.state == "open":
+                # This attempt's failure tripped the breaker: retrying is
+                # pointless, and sleeping first would only delay the bad news.
+                why = f"{reason}; circuit opened"
+                record(attempt, elapsed, "give_up", why, status=status, exc=last_exc)
+                wait = breaker.retry_in()
+                raise CircuitOpen(
+                    f"{method} {url_text}: {why}, next probe in {wait:.3f}s",
+                    history,
+                    last_response=last_response,
+                    last_exception=last_exc,
+                    retry_in=wait,
+                ) from last_exc
             left = remaining()
             if left is not None and delay >= left:
                 why = f"{reason}; delay {delay:.3f}s does not fit in remaining {max(left, 0):.3f}s"
@@ -235,6 +273,32 @@ class ResilientClient:
             await clock.sleep(delay)
 
         raise AssertionError("unreachable: the last attempt always returns or raises")
+
+    def _report_status(self, status: int) -> None:
+        """Tell the breaker what a response says about the server's health.
+
+        Retryable 5xx = failure. 429 = neutral: the server is alive and has
+        asked us to slow down, which Retry-After already handles. Anything
+        else, 4xx included, means the server is up and answering.
+        """
+        breaker = self.circuit_breaker
+        if breaker is None:
+            return
+        if status >= 500 and self.policy.is_retryable_status(status):
+            breaker.record_failure()
+        elif status == 429 or status >= 500:
+            breaker.record_neutral()
+        else:
+            breaker.record_success()
+
+    def _report_exception(self, exc: BaseException, deadline_hit: bool) -> None:
+        breaker = self.circuit_breaker
+        if breaker is None:
+            return
+        if deadline_hit or self.policy.is_retryable_exception(exc):
+            breaker.record_failure()
+        else:
+            breaker.record_neutral()  # our bug, not the server's
 
     def _emit(self, event: AttemptEvent) -> None:
         if logger.isEnabledFor(logging.DEBUG):
