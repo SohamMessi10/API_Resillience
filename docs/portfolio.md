@@ -1,0 +1,38 @@
+# Portfolio notes: API Resilience Lab
+
+All numbers below come from `python -m experiments.outage --repeats 3` (2026-12-08; 50 clients, 20 s runs, 5 s outage; client and server on one 4-vCPU Linux machine over localhost). See `experiments/results/results.md`.
+
+## Resume bullets
+
+- Built `resilab`, an async Python HTTP client library on httpx with deadline-bounded retries, full-jitter exponential backoff, `Retry-After` handling and idempotency-key-gated retries for POST/PATCH. It is covered by 399 deterministic tests (97% line+branch coverage) that use an injectable fake clock and never sleep.
+- Designed a reproducible outage experiment (FastAPI mock server under uvicorn, 50 concurrent clients, 4 retry strategies, 3 repeats). It showed naive fixed-delay retries tripling server load during an outage (~1,530 vs ~485 req/s), while jittered backoff kept retry amplification at 1.12x vs 1.84x.
+- Quantified the trade-offs instead of assuming them. Removing jitter produced synchronized retry waves and slowed recovery from 0.8 s to 1.5 s. A 2 s deadline cut p95 latency of outage-time calls from 2.4 s to 1.9 s at the cost of more failed calls (166 vs 131).
+
+## LinkedIn project description
+
+API Resilience Lab: a Python library and test bench for API clients that fail well. `resilab` wraps httpx with overall deadlines, exponential backoff with full jitter, Retry-After support, a token-bucket rate limiter, and retry rules that never resend a POST unless it carries an idempotency key. A FastAPI mock server injects outages, rate limits and lost responses. A load experiment with 50 concurrent clients shows how naive retries tripled server load during a 5-second outage, how unjittered backoff retries in synchronized waves, and what a deadline costs and buys. The library is covered by 399 deterministic tests that run on a fake clock, so no test sleeps for real. Stack: Python, asyncio, httpx, FastAPI, pytest, GitHub Actions.
+
+## Interview talking points
+
+**Why this project.** Most production incidents I've read about are made worse by clients: retries that pile onto a struggling service. It is a small codebase where every design choice (what to retry, how long to wait, when to stop) has a measurable consequence, and I wanted to measure it, not just assert it.
+
+**Retry storms and the thundering herd.** When a dependency fails, every client sees the failure at about the same time. If they retry immediately, the failing service gets *more* traffic than normal right when it has *less* capacity, so it cannot recover. If they all back off by the same deterministic amount, they come back at the same instant: a synchronized wave. In my experiment, naive clients sent ~1,530 req/s during the outage against a ~485 req/s baseline. Unjittered backoff produced visible spikes, plus a 1.3 s dead gap after recovery, because every client was asleep in the same 1.6 s step.
+
+**Full-jitter math.** After failed attempt *n*, `cap_n = min(max_delay, base · 2^(n-1))` and the delay is `uniform(0, cap_n)`. If N clients fail at t=0, without jitter all N arrive at exactly `cap_n`. With full jitter, they arrive spread uniformly over `[0, cap_n]`, a rate of N / cap_n, and the mean wait is `cap_n / 2`. Equal jitter (`cap_n/2 + uniform(0, cap_n/2)`) guarantees a minimum wait but halves the spread window, so the peak density doubles. A finding I didn't expect: in my run, no-jitter sent *fewer* total requests during the outage (551 vs 981), because the clients slept together. Jitter's benefit was faster, smoother recovery, not less load.
+
+**Idempotency keys and at-least-once.** Retries give at-least-once delivery: if a POST's response is lost, the client cannot tell whether the server committed it. My mock server has a `lose_first_n` switch that commits an order and then returns 503. A client with an `Idempotency-Key` retries and the server replays the stored result, leaving one order. A misconfigured client that retries POST without a key creates two. resilab refuses to retry POST/PATCH without a key, which means the caller can see a failure for an order that exists. That is the honest outcome, and the key is how you get effectively-once.
+
+**Why an injectable clock.** Retry logic is all about time, and tests that really sleep are slow and flaky. Every wait in resilab goes through a `Clock`. `FakeClock.sleep` advances instantly and records the duration, so I can assert the exact jittered sequence for a seed, prove that a `Retry-After` beyond the deadline produces zero sleeps, and run a 200-seed property test that total elapsed time never exceeds the deadline. The whole suite runs in about a second. In integration tests the client and the FastAPI server share one FakeClock, so the server's rate limiter refills exactly when the client's Retry-After sleep ends.
+
+**Token bucket vs leaky bucket.** A token bucket allows bursts up to its capacity, then a steady average rate. Refill is lazy (`tokens = min(cap, tokens + elapsed · rate)`), with no background task. A leaky bucket smooths output to a constant rate and does not allow bursts. Client-side, I wanted to permit small bursts and only cap sustained rate, so a token bucket fits. Retries take tokens too, so a client's worst case during an outage is still `rate`, not `rate × max_attempts`. Honest note: in my experiment the bucket never bound, because normal load was under its rate.
+
+**Distributed rate limiting.** My bucket is per process. Across many instances you need shared state, for example a Redis token bucket updated atomically with a Lua script or `INCR` with expiry. The trade-offs: every request pays a network round trip (or you batch and reserve tokens locally, accepting some overshoot); Redis becomes a dependency that can fail (fail open or fail closed?); and clock skew between nodes matters if you use timestamps. Approximate local limits with periodic sync are often good enough.
+
+**A real problem I hit.** In the first smoke run of the experiment, every config showed zero server load for the first ~0.5 s. The cause was the measurement, not the library: each of the 50 `httpx.AsyncClient`s builds an SSL context on construction, and I started the clock before building them. I fixed it by building all clients first and starting t0 behind an `asyncio.Barrier`, then re-ran. A second catch: my first results table showed latencies as "0.00 s", which hid the outage behavior. I switched to milliseconds, added latency for calls *started during the outage*, and re-ran so every published number comes from one code version. That second run also revealed that a 2 s deadline overshoots by up to 46 ms when the event loop is busy, which is now documented.
+
+## 60-second demo script
+
+1. (10 s) "This is resilab, a retrying HTTP client that knows when *not* to retry." Run `pytest -q` and show 399 passed in about a second. "None of these sleep: the clock is injected."
+2. (15 s) Open `tests/test_client_unit.py::test_retry_after_beyond_deadline_fails_fast_without_sleeping`. "The server says retry in 10 s, I have 5 s left, so I fail now instead of sleeping to fail."
+3. (20 s) Show `experiments/results/chart.png` (the full `python -m experiments.outage --repeats 3` takes about 5 minutes, so show the committed result, or run `--duration 6 --outage-start 2 --outage-end 4` live in about 30 s). "Top panel: naive retries triple load during the outage. Second: no jitter, synchronized waves and a dead gap after recovery. Bottom two: full jitter, smooth."
+4. (15 s) Show the results table. "Amplification 1.84x vs 1.12x. The deadline cut p95 for outage-time calls from 2.4 s to 1.9 s but failed more calls. That's the trade I chose, and it's measured."

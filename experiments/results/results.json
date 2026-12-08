@@ -1,0 +1,4637 @@
+{
+ "meta": {
+  "command": "python -m experiments.outage --repeats 3",
+  "date_utc": "2026-12-08 04:43",
+  "machine": {
+   "platform": "Linux-6.18.44-fc-v1362-x86_64-with-glibc2.39",
+   "python": "3.12.3",
+   "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+   "logical_cpus": 4,
+   "httpx": "0.29.0"
+  },
+  "clients": 50,
+  "duration_s": 20.0,
+  "outage_s": [
+   5.0,
+   10.0
+  ],
+  "seed": 0,
+  "repeats": 3,
+  "bucket_ms": 250
+ },
+ "summary": {
+  "naive": {
+   "logical_calls": {
+    "mean": 7590.3333,
+    "min": 7515,
+    "max": 7678,
+    "n": 3
+   },
+   "successful_calls": {
+    "mean": 7277.3333,
+    "min": 7194,
+    "max": 7367,
+    "n": 3
+   },
+   "failed_calls": {
+    "mean": 313.0,
+    "min": 307,
+    "max": 321,
+    "n": 3
+   },
+   "server_requests": {
+    "mean": 13945.3333,
+    "min": 13746,
+    "max": 14146,
+    "n": 3
+   },
+   "retry_amplification": {
+    "mean": 1.837,
+    "min": 1.814,
+    "max": 1.855,
+    "n": 3
+   },
+   "outage_server_requests": {
+    "mean": 6664.3333,
+    "min": 6471,
+    "max": 6778,
+    "n": 3
+   },
+   "outage_peak_rps": {
+    "mean": 1529.3333,
+    "min": 1496,
+    "max": 1572,
+    "n": 3
+   },
+   "latency_p50_s": {
+    "mean": 0.0017,
+    "min": 0.0015,
+    "max": 0.0019,
+    "n": 3
+   },
+   "latency_p95_s": {
+    "mean": 0.0212,
+    "min": 0.007,
+    "max": 0.0294,
+    "n": 3
+   },
+   "calls_started_in_outage": {
+    "mean": 352.3333,
+    "min": 350,
+    "max": 354,
+    "n": 3
+   },
+   "outage_failed_calls": {
+    "mean": 313.0,
+    "min": 307,
+    "max": 321,
+    "n": 3
+   },
+   "outage_latency_p95_s": {
+    "mean": 0.7446,
+    "min": 0.6917,
+    "max": 0.8251,
+    "n": 3
+   },
+   "outage_latency_max_s": {
+    "mean": 0.7527,
+    "min": 0.7009,
+    "max": 0.8303,
+    "n": 3
+   },
+   "first_success_after_outage_s": {
+    "mean": 0.0126,
+    "min": 0.0123,
+    "max": 0.013,
+    "n": 3
+   },
+   "recovery_time_s": {
+    "mean": 0.0,
+    "min": 0.0,
+    "max": 0.0,
+    "n": 3
+   }
+  },
+  "backoff-no-jitter": {
+   "logical_calls": {
+    "mean": 6657.0,
+    "min": 6618,
+    "max": 6724,
+    "n": 3
+   },
+   "successful_calls": {
+    "mean": 6607.0,
+    "min": 6568,
+    "max": 6674,
+    "n": 3
+   },
+   "failed_calls": {
+    "mean": 50.0,
+    "min": 50,
+    "max": 50,
+    "n": 3
+   },
+   "server_requests": {
+    "mean": 7157.0,
+    "min": 7118,
+    "max": 7224,
+    "n": 3
+   },
+   "retry_amplification": {
+    "mean": 1.075,
+    "min": 1.074,
+    "max": 1.076,
+    "n": 3
+   },
+   "outage_server_requests": {
+    "mean": 551.0,
+    "min": 551,
+    "max": 551,
+    "n": 3
+   },
+   "outage_peak_rps": {
+    "mean": 404.0,
+    "min": 404,
+    "max": 404,
+    "n": 3
+   },
+   "latency_p50_s": {
+    "mean": 0.0017,
+    "min": 0.0015,
+    "max": 0.0018,
+    "n": 3
+   },
+   "latency_p95_s": {
+    "mean": 0.0076,
+    "min": 0.0042,
+    "max": 0.013,
+    "n": 3
+   },
+   "calls_started_in_outage": {
+    "mean": 100.0,
+    "min": 100,
+    "max": 100,
+    "n": 3
+   },
+   "outage_failed_calls": {
+    "mean": 50.0,
+    "min": 50,
+    "max": 50,
+    "n": 3
+   },
+   "outage_latency_p95_s": {
+    "mean": 3.1311,
+    "min": 3.1234,
+    "max": 3.1389,
+    "n": 3
+   },
+   "outage_latency_max_s": {
+    "mean": 3.1363,
+    "min": 3.1267,
+    "max": 3.1424,
+    "n": 3
+   },
+   "first_success_after_outage_s": {
+    "mean": 1.3455,
+    "min": 1.3327,
+    "max": 1.3547,
+    "n": 3
+   },
+   "recovery_time_s": {
+    "mean": 1.5,
+    "min": 1.5,
+    "max": 1.5,
+    "n": 3
+   }
+  },
+  "backoff-full-jitter": {
+   "logical_calls": {
+    "mean": 7219.0,
+    "min": 7190,
+    "max": 7261,
+    "n": 3
+   },
+   "successful_calls": {
+    "mean": 7088.0,
+    "min": 7062,
+    "max": 7128,
+    "n": 3
+   },
+   "failed_calls": {
+    "mean": 131.0,
+    "min": 128,
+    "max": 133,
+    "n": 3
+   },
+   "server_requests": {
+    "mean": 8067.6667,
+    "min": 8027,
+    "max": 8122,
+    "n": 3
+   },
+   "retry_amplification": {
+    "mean": 1.1177,
+    "min": 1.116,
+    "max": 1.119,
+    "n": 3
+   },
+   "outage_server_requests": {
+    "mean": 981.0,
+    "min": 968,
+    "max": 995,
+    "n": 3
+   },
+   "outage_peak_rps": {
+    "mean": 569.3333,
+    "min": 532,
+    "max": 608,
+    "n": 3
+   },
+   "latency_p50_s": {
+    "mean": 0.0018,
+    "min": 0.0016,
+    "max": 0.002,
+    "n": 3
+   },
+   "latency_p95_s": {
+    "mean": 0.0084,
+    "min": 0.0052,
+    "max": 0.0102,
+    "n": 3
+   },
+   "calls_started_in_outage": {
+    "mean": 178.3333,
+    "min": 176,
+    "max": 180,
+    "n": 3
+   },
+   "outage_failed_calls": {
+    "mean": 131.0,
+    "min": 128,
+    "max": 133,
+    "n": 3
+   },
+   "outage_latency_p95_s": {
+    "mean": 2.3981,
+    "min": 2.3905,
+    "max": 2.4109,
+    "n": 3
+   },
+   "outage_latency_max_s": {
+    "mean": 2.6892,
+    "min": 2.5666,
+    "max": 2.8802,
+    "n": 3
+   },
+   "first_success_after_outage_s": {
+    "mean": 0.0045,
+    "min": 0.0035,
+    "max": 0.0051,
+    "n": 3
+   },
+   "recovery_time_s": {
+    "mean": 0.8333,
+    "min": 0.75,
+    "max": 1.0,
+    "n": 3
+   }
+  },
+  "resilient": {
+   "logical_calls": {
+    "mean": 7245.3333,
+    "min": 7239,
+    "max": 7253,
+    "n": 3
+   },
+   "successful_calls": {
+    "mean": 7079.3333,
+    "min": 7074,
+    "max": 7082,
+    "n": 3
+   },
+   "failed_calls": {
+    "mean": 166.0,
+    "min": 162,
+    "max": 171,
+    "n": 3
+   },
+   "server_requests": {
+    "mean": 8213.3333,
+    "min": 8206,
+    "max": 8224,
+    "n": 3
+   },
+   "retry_amplification": {
+    "mean": 1.1337,
+    "min": 1.133,
+    "max": 1.134,
+    "n": 3
+   },
+   "outage_server_requests": {
+    "mean": 1133.0,
+    "min": 1129,
+    "max": 1139,
+    "n": 3
+   },
+   "outage_peak_rps": {
+    "mean": 566.6667,
+    "min": 560,
+    "max": 572,
+    "n": 3
+   },
+   "latency_p50_s": {
+    "mean": 0.0019,
+    "min": 0.0018,
+    "max": 0.0021,
+    "n": 3
+   },
+   "latency_p95_s": {
+    "mean": 0.016,
+    "min": 0.0128,
+    "max": 0.0186,
+    "n": 3
+   },
+   "calls_started_in_outage": {
+    "mean": 213.0,
+    "min": 211,
+    "max": 215,
+    "n": 3
+   },
+   "outage_failed_calls": {
+    "mean": 166.0,
+    "min": 162,
+    "max": 171,
+    "n": 3
+   },
+   "outage_latency_p95_s": {
+    "mean": 1.8896,
+    "min": 1.8682,
+    "max": 1.9096,
+    "n": 3
+   },
+   "outage_latency_max_s": {
+    "mean": 2.0162,
+    "min": 2.0007,
+    "max": 2.0464,
+    "n": 3
+   },
+   "first_success_after_outage_s": {
+    "mean": 0.0071,
+    "min": 0.0044,
+    "max": 0.0101,
+    "n": 3
+   },
+   "recovery_time_s": {
+    "mean": 0.5833,
+    "min": 0.5,
+    "max": 0.75,
+    "n": 3
+   }
+  }
+ },
+ "runs": {
+  "naive": [
+   {
+    "config": "naive",
+    "description": "fixed 10 ms delay, no jitter, up to 20 attempts, no deadline",
+    "wall_s": 20.119,
+    "logical_calls": 7678,
+    "successful_calls": 7367,
+    "failed_calls": 311,
+    "failure_outcomes": {
+     "503": 311
+    },
+    "server_requests": 14146,
+    "server_by_status": {
+     "200": 7367,
+     "503": 6779
+    },
+    "retry_amplification": 1.842,
+    "outage_server_requests": 6778,
+    "outage_peak_rps": 1572,
+    "calls_started_in_outage": 353,
+    "latency_p50_s": 0.0015,
+    "latency_p95_s": 0.007,
+    "latency_max_s": 0.727,
+    "outage_latency_p95_s": 0.7169,
+    "outage_latency_max_s": 0.727,
+    "outage_failed_calls": 311,
+    "first_success_after_outage_s": 0.0124,
+    "recovery_time_s": 0.0,
+    "timeline": [
+     {
+      "t": 0.0,
+      "total": 121
+     },
+     {
+      "t": 0.25,
+      "total": 121
+     },
+     {
+      "t": 0.5,
+      "total": 124
+     },
+     {
+      "t": 0.75,
+      "total": 125
+     },
+     {
+      "t": 1.0,
+      "total": 121
+     },
+     {
+      "t": 1.25,
+      "total": 123
+     },
+     {
+      "t": 1.5,
+      "total": 120
+     },
+     {
+      "t": 1.75,
+      "total": 122
+     },
+     {
+      "t": 2.0,
+      "total": 122
+     },
+     {
+      "t": 2.25,
+      "total": 122
+     },
+     {
+      "t": 2.5,
+      "total": 126
+     },
+     {
+      "t": 2.75,
+      "total": 123
+     },
+     {
+      "t": 3.0,
+      "total": 123
+     },
+     {
+      "t": 3.25,
+      "total": 118
+     },
+     {
+      "t": 3.5,
+      "total": 118
+     },
+     {
+      "t": 3.75,
+      "total": 127
+     },
+     {
+      "t": 4.0,
+      "total": 114
+     },
+     {
+      "t": 4.25,
+      "total": 130
+     },
+     {
+      "t": 4.5,
+      "total": 119
+     },
+     {
+      "t": 4.75,
+      "total": 123
+     },
+     {
+      "t": 5.0,
+      "total": 273
+     },
+     {
+      "t": 5.25,
+      "total": 347
+     },
+     {
+      "t": 5.5,
+      "total": 318
+     },
+     {
+      "t": 5.75,
+      "total": 295
+     },
+     {
+      "t": 6.0,
+      "total": 350
+     },
+     {
+      "t": 6.25,
+      "total": 350
+     },
+     {
+      "t": 6.5,
+      "total": 315
+     },
+     {
+      "t": 6.75,
+      "total": 339
+     },
+     {
+      "t": 7.0,
+      "total": 336
+     },
+     {
+      "t": 7.25,
+      "total": 289
+     },
+     {
+      "t": 7.5,
+      "total": 321
+     },
+     {
+      "t": 7.75,
+      "total": 323
+     },
+     {
+      "t": 8.0,
+      "total": 346
+     },
+     {
+      "t": 8.25,
+      "total": 378
+     },
+     {
+      "t": 8.5,
+      "total": 380
+     },
+     {
+      "t": 8.75,
+      "total": 328
+     },
+     {
+      "t": 9.0,
+      "total": 393
+     },
+     {
+      "t": 9.25,
+      "total": 366
+     },
+     {
+      "t": 9.5,
+      "total": 355
+     },
+     {
+      "t": 9.75,
+      "total": 376
+     },
+     {
+      "t": 10.0,
+      "total": 140
+     },
+     {
+      "t": 10.25,
+      "total": 118
+     },
+     {
+      "t": 10.5,
+      "total": 123
+     },
+     {
+      "t": 10.75,
+      "total": 121
+     },
+     {
+      "t": 11.0,
+      "total": 124
+     },
+     {
+      "t": 11.25,
+      "total": 121
+     },
+     {
+      "t": 11.5,
+      "total": 120
+     },
+     {
+      "t": 11.75,
+      "total": 123
+     },
+     {
+      "t": 12.0,
+      "total": 123
+     },
+     {
+      "t": 12.25,
+      "total": 125
+     },
+     {
+      "t": 12.5,
+      "total": 121
+     },
+     {
+      "t": 12.75,
+      "total": 121
+     },
+     {
+      "t": 13.0,
+      "total": 128
+     },
+     {
+      "t": 13.25,
+      "total": 122
+     },
+     {
+      "t": 13.5,
+      "total": 122
+     },
+     {
+      "t": 13.75,
+      "total": 126
+     },
+     {
+      "t": 14.0,
+      "total": 121
+     },
+     {
+      "t": 14.25,
+      "total": 125
+     },
+     {
+      "t": 14.5,
+      "total": 122
+     },
+     {
+      "t": 14.75,
+      "total": 125
+     },
+     {
+      "t": 15.0,
+      "total": 119
+     },
+     {
+      "t": 15.25,
+      "total": 125
+     },
+     {
+      "t": 15.5,
+      "total": 117
+     },
+     {
+      "t": 15.75,
+      "total": 126
+     },
+     {
+      "t": 16.0,
+      "total": 115
+     },
+     {
+      "t": 16.25,
+      "total": 121
+     },
+     {
+      "t": 16.5,
+      "total": 126
+     },
+     {
+      "t": 16.75,
+      "total": 118
+     },
+     {
+      "t": 17.0,
+      "total": 129
+     },
+     {
+      "t": 17.25,
+      "total": 121
+     },
+     {
+      "t": 17.5,
+      "total": 121
+     },
+     {
+      "t": 17.75,
+      "total": 130
+     },
+     {
+      "t": 18.0,
+      "total": 119
+     },
+     {
+      "t": 18.25,
+      "total": 124
+     },
+     {
+      "t": 18.5,
+      "total": 120
+     },
+     {
+      "t": 18.75,
+      "total": 125
+     },
+     {
+      "t": 19.0,
+      "total": 120
+     },
+     {
+      "t": 19.25,
+      "total": 130
+     },
+     {
+      "t": 19.5,
+      "total": 123
+     },
+     {
+      "t": 19.75,
+      "total": 125
+     },
+     {
+      "t": 20.0,
+      "total": 1
+     }
+    ]
+   },
+   {
+    "config": "naive",
+    "description": "fixed 10 ms delay, no jitter, up to 20 attempts, no deadline",
+    "wall_s": 20.123,
+    "logical_calls": 7578,
+    "successful_calls": 7271,
+    "failed_calls": 307,
+    "failure_outcomes": {
+     "503": 307
+    },
+    "server_requests": 13746,
+    "server_by_status": {
+     "200": 7271,
+     "503": 6475
+    },
+    "retry_amplification": 1.814,
+    "outage_server_requests": 6471,
+    "outage_peak_rps": 1496,
+    "calls_started_in_outage": 350,
+    "latency_p50_s": 0.0017,
+    "latency_p95_s": 0.0273,
+    "latency_max_s": 0.8303,
+    "outage_latency_p95_s": 0.8251,
+    "outage_latency_max_s": 0.8303,
+    "outage_failed_calls": 307,
+    "first_success_after_outage_s": 0.013,
+    "recovery_time_s": 0.0,
+    "timeline": [
+     {
+      "t": 0.0,
+      "total": 112
+     },
+     {
+      "t": 0.25,
+      "total": 127
+     },
+     {
+      "t": 0.5,
+      "total": 119
+     },
+     {
+      "t": 0.75,
+      "total": 120
+     },
+     {
+      "t": 1.0,
+      "total": 121
+     },
+     {
+      "t": 1.25,
+      "total": 124
+     },
+     {
+      "t": 1.5,
+      "total": 122
+     },
+     {
+      "t": 1.75,
+      "total": 123
+     },
+     {
+      "t": 2.0,
+      "total": 124
+     },
+     {
+      "t": 2.25,
+      "total": 107
+     },
+     {
+      "t": 2.5,
+      "total": 133
+     },
+     {
+      "t": 2.75,
+      "total": 97
+     },
+     {
+      "t": 3.0,
+      "total": 99
+     },
+     {
+      "t": 3.25,
+      "total": 110
+     },
+     {
+      "t": 3.5,
+      "total": 127
+     },
+     {
+      "t": 3.75,
+      "total": 119
+     },
+     {
+      "t": 4.0,
+      "total": 124
+     },
+     {
+      "t": 4.25,
+      "total": 121
+     },
+     {
+      "t": 4.5,
+      "total": 125
+     },
+     {
+      "t": 4.75,
+      "total": 122
+     },
+     {
+      "t": 5.0,
+      "total": 295
+     },
+     {
+      "t": 5.25,
+      "total": 339
+     },
+     {
+      "t": 5.5,
+      "total": 327
+     },
+     {
+      "t": 5.75,
+      "total": 298
+     },
+     {
+      "t": 6.0,
+      "total": 273
+     },
+     {
+      "t": 6.25,
+      "total": 290
+     },
+     {
+      "t": 6.5,
+      "total": 258
+     },
+     {
+      "t": 6.75,
+      "total": 332
+     },
+     {
+      "t": 7.0,
+      "total": 327
+     },
+     {
+      "t": 7.25,
+      "total": 326
+     },
+     {
+      "t": 7.5,
+      "total": 318
+     },
+     {
+      "t": 7.75,
+      "total": 285
+     },
+     {
+      "t": 8.0,
+      "total": 368
+     },
+     {
+      "t": 8.25,
+      "total": 347
+     },
+     {
+      "t": 8.5,
+      "total": 355
+     },
+     {
+      "t": 8.75,
+      "total": 365
+     },
+     {
+      "t": 9.0,
+      "total": 335
+     },
+     {
+      "t": 9.25,
+      "total": 304
+     },
+     {
+      "t": 9.5,
+      "total": 374
+     },
+     {
+      "t": 9.75,
+      "total": 355
+     },
+     {
+      "t": 10.0,
+      "total": 148
+     },
+     {
+      "t": 10.25,
+      "total": 109
+     },
+     {
+      "t": 10.5,
+      "total": 128
+     },
+     {
+      "t": 10.75,
+      "total": 121
+     },
+     {
+      "t": 11.0,
+      "total": 120
+     },
+     {
+      "t": 11.25,
+      "total": 124
+     },
+     {
+      "t": 11.5,
+      "total": 120
+     },
+     {
+      "t": 11.75,
+      "total": 125
+     },
+     {
+      "t": 12.0,
+      "total": 120
+     },
+     {
+      "t": 12.25,
+      "total": 120
+     },
+     {
+      "t": 12.5,
+      "total": 128
+     },
+     {
+      "t": 12.75,
+      "total": 109
+     },
+     {
+      "t": 13.0,
+      "total": 129
+     },
+     {
+      "t": 13.25,
+      "total": 123
+     },
+     {
+      "t": 13.5,
+      "total": 118
+     },
+     {
+      "t": 13.75,
+      "total": 123
+     },
+     {
+      "t": 14.0,
+      "total": 121
+     },
+     {
+      "t": 14.25,
+      "total": 116
+     },
+     {
+      "t": 14.5,
+      "total": 128
+     },
+     {
+      "t": 14.75,
+      "total": 120
+     },
+     {
+      "t": 15.0,
+      "total": 125
+     },
+     {
+      "t": 15.25,
+      "total": 119
+     },
+     {
+      "t": 15.5,
+      "total": 125
+     },
+     {
+      "t": 15.75,
+      "total": 118
+     },
+     {
+      "t": 16.0,
+      "total": 132
+     },
+     {
+      "t": 16.25,
+      "total": 115
+     },
+     {
+      "t": 16.5,
+      "total": 129
+     },
+     {
+      "t": 16.75,
+      "total": 115
+     },
+     {
+      "t": 17.0,
+      "total": 127
+     },
+     {
+      "t": 17.25,
+      "total": 125
+     },
+     {
+      "t": 17.5,
+      "total": 118
+     },
+     {
+      "t": 17.75,
+      "total": 120
+     },
+     {
+      "t": 18.0,
+      "total": 111
+     },
+     {
+      "t": 18.25,
+      "total": 129
+     },
+     {
+      "t": 18.5,
+      "total": 116
+     },
+     {
+      "t": 18.75,
+      "total": 125
+     },
+     {
+      "t": 19.0,
+      "total": 126
+     },
+     {
+      "t": 19.25,
+      "total": 121
+     },
+     {
+      "t": 19.5,
+      "total": 125
+     },
+     {
+      "t": 19.75,
+      "total": 124
+     },
+     {
+      "t": 20.0,
+      "total": 4
+     }
+    ]
+   },
+   {
+    "config": "naive",
+    "description": "fixed 10 ms delay, no jitter, up to 20 attempts, no deadline",
+    "wall_s": 20.092,
+    "logical_calls": 7515,
+    "successful_calls": 7194,
+    "failed_calls": 321,
+    "failure_outcomes": {
+     "503": 321
+    },
+    "server_requests": 13944,
+    "server_by_status": {
+     "200": 7194,
+     "503": 6750
+    },
+    "retry_amplification": 1.855,
+    "outage_server_requests": 6744,
+    "outage_peak_rps": 1520,
+    "calls_started_in_outage": 354,
+    "latency_p50_s": 0.0019,
+    "latency_p95_s": 0.0294,
+    "latency_max_s": 0.7009,
+    "outage_latency_p95_s": 0.6917,
+    "outage_latency_max_s": 0.7009,
+    "outage_failed_calls": 321,
+    "first_success_after_outage_s": 0.0123,
+    "recovery_time_s": 0.0,
+    "timeline": [
+     {
+      "t": 0.0,
+      "total": 111
+     },
+     {
+      "t": 0.25,
+      "total": 124
+     },
+     {
+      "t": 0.5,
+      "total": 119
+     },
+     {
+      "t": 0.75,
+      "total": 121
+     },
+     {
+      "t": 1.0,
+      "total": 121
+     },
+     {
+      "t": 1.25,
+      "total": 123
+     },
+     {
+      "t": 1.5,
+      "total": 125
+     },
+     {
+      "t": 1.75,
+      "total": 119
+     },
+     {
+      "t": 2.0,
+      "total": 123
+     },
+     {
+      "t": 2.25,
+      "total": 122
+     },
+     {
+      "t": 2.5,
+      "total": 117
+     },
+     {
+      "t": 2.75,
+      "total": 127
+     },
+     {
+      "t": 3.0,
+      "total": 120
+     },
+     {
+      "t": 3.25,
+      "total": 124
+     },
+     {
+      "t": 3.5,
+      "total": 118
+     },
+     {
+      "t": 3.75,
+      "total": 124
+     },
+     {
+      "t": 4.0,
+      "total": 119
+     },
+     {
+      "t": 4.25,
+      "total": 67
+     },
+     {
+      "t": 4.5,
+      "total": 140
+     },
+     {
+      "t": 4.75,
+      "total": 114
+     },
+     {
+      "t": 5.0,
+      "total": 296
+     },
+     {
+      "t": 5.25,
+      "total": 350
+     },
+     {
+      "t": 5.5,
+      "total": 355
+     },
+     {
+      "t": 5.75,
+      "total": 313
+     },
+     {
+      "t": 6.0,
+      "total": 376
+     },
+     {
+      "t": 6.25,
+      "total": 303
+     },
+     {
+      "t": 6.5,
+      "total": 328
+     },
+     {
+      "t": 6.75,
+      "total": 366
+     },
+     {
+      "t": 7.0,
+      "total": 346
+     },
+     {
+      "t": 7.25,
+      "total": 336
+     },
+     {
+      "t": 7.5,
+      "total": 359
+     },
+     {
+      "t": 7.75,
+      "total": 358
+     },
+     {
+      "t": 8.0,
+      "total": 278
+     },
+     {
+      "t": 8.25,
+      "total": 369
+     },
+     {
+      "t": 8.5,
+      "total": 349
+     },
+     {
+      "t": 8.75,
+      "total": 308
+     },
+     {
+      "t": 9.0,
+      "total": 349
+     },
+     {
+      "t": 9.25,
+      "total": 361
+     },
+     {
+      "t": 9.5,
+      "total": 264
+     },
+     {
+      "t": 9.75,
+      "total": 380
+     },
+     {
+      "t": 10.0,
+      "total": 143
+     },
+     {
+      "t": 10.25,
+      "total": 112
+     },
+     {
+      "t": 10.5,
+      "total": 124
+     },
+     {
+      "t": 10.75,
+      "total": 129
+     },
+     {
+      "t": 11.0,
+      "total": 116
+     },
+     {
+      "t": 11.25,
+      "total": 108
+     },
+     {
+      "t": 11.5,
+      "total": 121
+     },
+     {
+      "t": 11.75,
+      "total": 122
+     },
+     {
+      "t": 12.0,
+      "total": 125
+     },
+     {
+      "t": 12.25,
+      "total": 121
+     },
+     {
+      "t": 12.5,
+      "total": 120
+     },
+     {
+      "t": 12.75,
+      "total": 126
+     },
+     {
+      "t": 13.0,
+      "total": 121
+     },
+     {
+      "t": 13.25,
+      "total": 125
+     },
+     {
+      "t": 13.5,
+      "total": 120
+     },
+     {
+      "t": 13.75,
+      "total": 115
+     },
+     {
+      "t": 14.0,
+      "total": 117
+     },
+     {
+      "t": 14.25,
+      "total": 115
+     },
+     {
+      "t": 14.5,
+      "total": 117
+     },
+     {
+      "t": 14.75,
+      "total": 123
+     },
+     {
+      "t": 15.0,
+      "total": 123
+     },
+     {
+      "t": 15.25,
+      "total": 121
+     },
+     {
+      "t": 15.5,
+      "total": 124
+     },
+     {
+      "t": 15.75,
+      "total": 123
+     },
+     {
+      "t": 16.0,
+      "total": 124
+     },
+     {
+      "t": 16.25,
+      "total": 119
+     },
+     {
+      "t": 16.5,
+      "total": 129
+     },
+     {
+      "t": 16.75,
+      "total": 113
+     },
+     {
+      "t": 17.0,
+      "total": 130
+     },
+     {
+      "t": 17.25,
+      "total": 120
+     },
+     {
+      "t": 17.5,
+      "total": 114
+     },
+     {
+      "t": 17.75,
+      "total": 130
+     },
+     {
+      "t": 18.0,
+      "total": 117
+     },
+     {
+      "t": 18.25,
+      "total": 126
+     },
+     {
+      "t": 18.5,
+      "total": 120
+     },
+     {
+      "t": 18.75,
+      "total": 119
+     },
+     {
+      "t": 19.0,
+      "total": 116
+     },
+     {
+      "t": 19.25,
+      "total": 123
+     },
+     {
+      "t": 19.5,
+      "total": 111
+     },
+     {
+      "t": 19.75,
+      "total": 100
+     }
+    ]
+   }
+  ],
+  "backoff-no-jitter": [
+   {
+    "config": "backoff-no-jitter",
+    "description": "exponential 0.1 s x2 (cap 5 s), no jitter, 6 attempts, no deadline",
+    "wall_s": 20.116,
+    "logical_calls": 6724,
+    "successful_calls": 6674,
+    "failed_calls": 50,
+    "failure_outcomes": {
+     "503": 50
+    },
+    "server_requests": 7224,
+    "server_by_status": {
+     "200": 6674,
+     "503": 550
+    },
+    "retry_amplification": 1.074,
+    "outage_server_requests": 551,
+    "outage_peak_rps": 404,
+    "calls_started_in_outage": 100,
+    "latency_p50_s": 0.0015,
+    "latency_p95_s": 0.0042,
+    "latency_max_s": 3.1267,
+    "outage_latency_p95_s": 3.1234,
+    "outage_latency_max_s": 3.1267,
+    "outage_failed_calls": 50,
+    "first_success_after_outage_s": 1.3491,
+    "recovery_time_s": 1.5,
+    "timeline": [
+     {
+      "t": 0.0,
+      "total": 121
+     },
+     {
+      "t": 0.25,
+      "total": 121
+     },
+     {
+      "t": 0.5,
+      "total": 122
+     },
+     {
+      "t": 0.75,
+      "total": 127
+     },
+     {
+      "t": 1.0,
+      "total": 120
+     },
+     {
+      "t": 1.25,
+      "total": 106
+     },
+     {
+      "t": 1.5,
+      "total": 120
+     },
+     {
+      "t": 1.75,
+      "total": 126
+     },
+     {
+      "t": 2.0,
+      "total": 115
+     },
+     {
+      "t": 2.25,
+      "total": 128
+     },
+     {
+      "t": 2.5,
+      "total": 124
+     },
+     {
+      "t": 2.75,
+      "total": 122
+     },
+     {
+      "t": 3.0,
+      "total": 122
+     },
+     {
+      "t": 3.25,
+      "total": 121
+     },
+     {
+      "t": 3.5,
+      "total": 125
+     },
+     {
+      "t": 3.75,
+      "total": 113
+     },
+     {
+      "t": 4.0,
+      "total": 130
+     },
+     {
+      "t": 4.25,
+      "total": 118
+     },
+     {
+      "t": 4.5,
+      "total": 126
+     },
+     {
+      "t": 4.75,
+      "total": 126
+     },
+     {
+      "t": 5.0,
+      "total": 101
+     },
+     {
+      "t": 5.25,
+      "total": 50
+     },
+     {
+      "t": 5.5,
+      "total": 17
+     },
+     {
+      "t": 5.75,
+      "total": 33
+     },
+     {
+      "t": 6.0,
+      "total": 0
+     },
+     {
+      "t": 6.25,
+      "total": 0
+     },
+     {
+      "t": 6.5,
+      "total": 50
+     },
+     {
+      "t": 6.75,
+      "total": 0
+     },
+     {
+      "t": 7.0,
+      "total": 0
+     },
+     {
+      "t": 7.25,
+      "total": 0
+     },
+     {
+      "t": 7.5,
+      "total": 0
+     },
+     {
+      "t": 7.75,
+      "total": 0
+     },
+     {
+      "t": 8.0,
+      "total": 60
+     },
+     {
+      "t": 8.25,
+      "total": 90
+     },
+     {
+      "t": 8.5,
+      "total": 50
+     },
+     {
+      "t": 8.75,
+      "total": 37
+     },
+     {
+      "t": 9.0,
+      "total": 13
+     },
+     {
+      "t": 9.25,
+      "total": 0
+     },
+     {
+      "t": 9.5,
+      "total": 6
+     },
+     {
+      "t": 9.75,
+      "total": 44
+     },
+     {
+      "t": 10.0,
+      "total": 0
+     },
+     {
+      "t": 10.25,
+      "total": 0
+     },
+     {
+      "t": 10.5,
+      "total": 0
+     },
+     {
+      "t": 10.75,
+      "total": 0
+     },
+     {
+      "t": 11.0,
+      "total": 0
+     },
+     {
+      "t": 11.25,
+      "total": 80
+     },
+     {
+      "t": 11.5,
+      "total": 120
+     },
+     {
+      "t": 11.75,
+      "total": 125
+     },
+     {
+      "t": 12.0,
+      "total": 131
+     },
+     {
+      "t": 12.25,
+      "total": 112
+     },
+     {
+      "t": 12.5,
+      "total": 126
+     },
+     {
+      "t": 12.75,
+      "total": 119
+     },
+     {
+      "t": 13.0,
+      "total": 127
+     },
+     {
+      "t": 13.25,
+      "total": 121
+     },
+     {
+      "t": 13.5,
+      "total": 123
+     },
+     {
+      "t": 13.75,
+      "total": 118
+     },
+     {
+      "t": 14.0,
+      "total": 123
+     },
+     {
+      "t": 14.25,
+      "total": 125
+     },
+     {
+      "t": 14.5,
+      "total": 122
+     },
+     {
+      "t": 14.75,
+      "total": 122
+     },
+     {
+      "t": 15.0,
+      "total": 126
+     },
+     {
+      "t": 15.25,
+      "total": 116
+     },
+     {
+      "t": 15.5,
+      "total": 128
+     },
+     {
+      "t": 15.75,
+      "total": 123
+     },
+     {
+      "t": 16.0,
+      "total": 122
+     },
+     {
+      "t": 16.25,
+      "total": 124
+     },
+     {
+      "t": 16.5,
+      "total": 121
+     },
+     {
+      "t": 16.75,
+      "total": 118
+     },
+     {
+      "t": 17.0,
+      "total": 125
+     },
+     {
+      "t": 17.25,
+      "total": 121
+     },
+     {
+      "t": 17.5,
+      "total": 119
+     },
+     {
+      "t": 17.75,
+      "total": 125
+     },
+     {
+      "t": 18.0,
+      "total": 114
+     },
+     {
+      "t": 18.25,
+      "total": 127
+     },
+     {
+      "t": 18.5,
+      "total": 119
+     },
+     {
+      "t": 18.75,
+      "total": 125
+     },
+     {
+      "t": 19.0,
+      "total": 124
+     },
+     {
+      "t": 19.25,
+      "total": 118
+     },
+     {
+      "t": 19.5,
+      "total": 131
+     },
+     {
+      "t": 19.75,
+      "total": 117
+     },
+     {
+      "t": 20.0,
+      "total": 3
+     }
+    ]
+   },
+   {
+    "config": "backoff-no-jitter",
+    "description": "exponential 0.1 s x2 (cap 5 s), no jitter, 6 attempts, no deadline",
+    "wall_s": 20.116,
+    "logical_calls": 6618,
+    "successful_calls": 6568,
+    "failed_calls": 50,
+    "failure_outcomes": {
+     "503": 50
+    },
+    "server_requests": 7118,
+    "server_by_status": {
+     "200": 6568,
+     "503": 550
+    },
+    "retry_amplification": 1.076,
+    "outage_server_requests": 551,
+    "outage_peak_rps": 404,
+    "calls_started_in_outage": 100,
+    "latency_p50_s": 0.0017,
+    "latency_p95_s": 0.013,
+    "latency_max_s": 3.1424,
+    "outage_latency_p95_s": 3.1389,
+    "outage_latency_max_s": 3.1424,
+    "outage_failed_calls": 50,
+    "first_success_after_outage_s": 1.3547,
+    "recovery_time_s": 1.5,
+    "timeline": [
+     {
+      "t": 0.0,
+      "total": 118
+     },
+     {
+      "t": 0.25,
+      "total": 125
+     },
+     {
+      "t": 0.5,
+      "total": 124
+     },
+     {
+      "t": 0.75,
+      "total": 119
+     },
+     {
+      "t": 1.0,
+      "total": 124
+     },
+     {
+      "t": 1.25,
+      "total": 119
+     },
+     {
+      "t": 1.5,
+      "total": 124
+     },
+     {
+      "t": 1.75,
+      "total": 122
+     },
+     {
+      "t": 2.0,
+      "total": 124
+     },
+     {
+      "t": 2.25,
+      "total": 120
+     },
+     {
+      "t": 2.5,
+      "total": 87
+     },
+     {
+      "t": 2.75,
+      "total": 131
+     },
+     {
+      "t": 3.0,
+      "total": 122
+     },
+     {
+      "t": 3.25,
+      "total": 118
+     },
+     {
+      "t": 3.5,
+      "total": 126
+     },
+     {
+      "t": 3.75,
+      "total": 120
+     },
+     {
+      "t": 4.0,
+      "total": 127
+     },
+     {
+      "t": 4.25,
+      "total": 114
+     },
+     {
+      "t": 4.5,
+      "total": 137
+     },
+     {
+      "t": 4.75,
+      "total": 113
+     },
+     {
+      "t": 5.0,
+      "total": 101
+     },
+     {
+      "t": 5.25,
+      "total": 50
+     },
+     {
+      "t": 5.5,
+      "total": 18
+     },
+     {
+      "t": 5.75,
+      "total": 32
+     },
+     {
+      "t": 6.0,
+      "total": 0
+     },
+     {
+      "t": 6.25,
+      "total": 0
+     },
+     {
+      "t": 6.5,
+      "total": 50
+     },
+     {
+      "t": 6.75,
+      "total": 0
+     },
+     {
+      "t": 7.0,
+      "total": 0
+     },
+     {
+      "t": 7.25,
+      "total": 0
+     },
+     {
+      "t": 7.5,
+      "total": 0
+     },
+     {
+      "t": 7.75,
+      "total": 0
+     },
+     {
+      "t": 8.0,
+      "total": 63
+     },
+     {
+      "t": 8.25,
+      "total": 87
+     },
+     {
+      "t": 8.5,
+      "total": 50
+     },
+     {
+      "t": 8.75,
+      "total": 39
+     },
+     {
+      "t": 9.0,
+      "total": 11
+     },
+     {
+      "t": 9.25,
+      "total": 0
+     },
+     {
+      "t": 9.5,
+      "total": 7
+     },
+     {
+      "t": 9.75,
+      "total": 43
+     },
+     {
+      "t": 10.0,
+      "total": 0
+     },
+     {
+      "t": 10.25,
+      "total": 0
+     },
+     {
+      "t": 10.5,
+      "total": 0
+     },
+     {
+      "t": 10.75,
+      "total": 0
+     },
+     {
+      "t": 11.0,
+      "total": 0
+     },
+     {
+      "t": 11.25,
+      "total": 79
+     },
+     {
+      "t": 11.5,
+      "total": 121
+     },
+     {
+      "t": 11.75,
+      "total": 118
+     },
+     {
+      "t": 12.0,
+      "total": 128
+     },
+     {
+      "t": 12.25,
+      "total": 121
+     },
+     {
+      "t": 12.5,
+      "total": 123
+     },
+     {
+      "t": 12.75,
+      "total": 121
+     },
+     {
+      "t": 13.0,
+      "total": 104
+     },
+     {
+      "t": 13.25,
+      "total": 104
+     },
+     {
+      "t": 13.5,
+      "total": 129
+     },
+     {
+      "t": 13.75,
+      "total": 124
+     },
+     {
+      "t": 14.0,
+      "total": 117
+     },
+     {
+      "t": 14.25,
+      "total": 123
+     },
+     {
+      "t": 14.5,
+      "total": 123
+     },
+     {
+      "t": 14.75,
+      "total": 122
+     },
+     {
+      "t": 15.0,
+      "total": 118
+     },
+     {
+      "t": 15.25,
+      "total": 124
+     },
+     {
+      "t": 15.5,
+      "total": 120
+     },
+     {
+      "t": 15.75,
+      "total": 109
+     },
+     {
+      "t": 16.0,
+      "total": 115
+     },
+     {
+      "t": 16.25,
+      "total": 131
+     },
+     {
+      "t": 16.5,
+      "total": 120
+     },
+     {
+      "t": 16.75,
+      "total": 125
+     },
+     {
+      "t": 17.0,
+      "total": 121
+     },
+     {
+      "t": 17.25,
+      "total": 121
+     },
+     {
+      "t": 17.5,
+      "total": 124
+     },
+     {
+      "t": 17.75,
+      "total": 122
+     },
+     {
+      "t": 18.0,
+      "total": 117
+     },
+     {
+      "t": 18.25,
+      "total": 104
+     },
+     {
+      "t": 18.5,
+      "total": 125
+     },
+     {
+      "t": 18.75,
+      "total": 125
+     },
+     {
+      "t": 19.0,
+      "total": 118
+     },
+     {
+      "t": 19.25,
+      "total": 117
+     },
+     {
+      "t": 19.5,
+      "total": 119
+     },
+     {
+      "t": 19.75,
+      "total": 121
+     }
+    ]
+   },
+   {
+    "config": "backoff-no-jitter",
+    "description": "exponential 0.1 s x2 (cap 5 s), no jitter, 6 attempts, no deadline",
+    "wall_s": 20.116,
+    "logical_calls": 6629,
+    "successful_calls": 6579,
+    "failed_calls": 50,
+    "failure_outcomes": {
+     "503": 50
+    },
+    "server_requests": 7129,
+    "server_by_status": {
+     "200": 6579,
+     "503": 550
+    },
+    "retry_amplification": 1.075,
+    "outage_server_requests": 551,
+    "outage_peak_rps": 404,
+    "calls_started_in_outage": 100,
+    "latency_p50_s": 0.0018,
+    "latency_p95_s": 0.0057,
+    "latency_max_s": 3.1399,
+    "outage_latency_p95_s": 3.131,
+    "outage_latency_max_s": 3.1399,
+    "outage_failed_calls": 50,
+    "first_success_after_outage_s": 1.3327,
+    "recovery_time_s": 1.5,
+    "timeline": [
+     {
+      "t": 0.0,
+      "total": 112
+     },
+     {
+      "t": 0.25,
+      "total": 128
+     },
+     {
+      "t": 0.5,
+      "total": 115
+     },
+     {
+      "t": 0.75,
+      "total": 121
+     },
+     {
+      "t": 1.0,
+      "total": 125
+     },
+     {
+      "t": 1.25,
+      "total": 121
+     },
+     {
+      "t": 1.5,
+      "total": 120
+     },
+     {
+      "t": 1.75,
+      "total": 122
+     },
+     {
+      "t": 2.0,
+      "total": 114
+     },
+     {
+      "t": 2.25,
+      "total": 125
+     },
+     {
+      "t": 2.5,
+      "total": 121
+     },
+     {
+      "t": 2.75,
+      "total": 121
+     },
+     {
+      "t": 3.0,
+      "total": 121
+     },
+     {
+      "t": 3.25,
+      "total": 120
+     },
+     {
+      "t": 3.5,
+      "total": 122
+     },
+     {
+      "t": 3.75,
+      "total": 120
+     },
+     {
+      "t": 4.0,
+      "total": 120
+     },
+     {
+      "t": 4.25,
+      "total": 40
+     },
+     {
+      "t": 4.5,
+      "total": 133
+     },
+     {
+      "t": 4.75,
+      "total": 115
+     },
+     {
+      "t": 5.0,
+      "total": 101
+     },
+     {
+      "t": 5.25,
+      "total": 50
+     },
+     {
+      "t": 5.5,
+      "total": 17
+     },
+     {
+      "t": 5.75,
+      "total": 33
+     },
+     {
+      "t": 6.0,
+      "total": 0
+     },
+     {
+      "t": 6.25,
+      "total": 0
+     },
+     {
+      "t": 6.5,
+      "total": 50
+     },
+     {
+      "t": 6.75,
+      "total": 0
+     },
+     {
+      "t": 7.0,
+      "total": 0
+     },
+     {
+      "t": 7.25,
+      "total": 0
+     },
+     {
+      "t": 7.5,
+      "total": 0
+     },
+     {
+      "t": 7.75,
+      "total": 0
+     },
+     {
+      "t": 8.0,
+      "total": 64
+     },
+     {
+      "t": 8.25,
+      "total": 86
+     },
+     {
+      "t": 8.5,
+      "total": 50
+     },
+     {
+      "t": 8.75,
+      "total": 36
+     },
+     {
+      "t": 9.0,
+      "total": 14
+     },
+     {
+      "t": 9.25,
+      "total": 0
+     },
+     {
+      "t": 9.5,
+      "total": 8
+     },
+     {
+      "t": 9.75,
+      "total": 42
+     },
+     {
+      "t": 10.0,
+      "total": 0
+     },
+     {
+      "t": 10.25,
+      "total": 0
+     },
+     {
+      "t": 10.5,
+      "total": 0
+     },
+     {
+      "t": 10.75,
+      "total": 0
+     },
+     {
+      "t": 11.0,
+      "total": 0
+     },
+     {
+      "t": 11.25,
+      "total": 81
+     },
+     {
+      "t": 11.5,
+      "total": 121
+     },
+     {
+      "t": 11.75,
+      "total": 122
+     },
+     {
+      "t": 12.0,
+      "total": 124
+     },
+     {
+      "t": 12.25,
+      "total": 116
+     },
+     {
+      "t": 12.5,
+      "total": 128
+     },
+     {
+      "t": 12.75,
+      "total": 115
+     },
+     {
+      "t": 13.0,
+      "total": 128
+     },
+     {
+      "t": 13.25,
+      "total": 119
+     },
+     {
+      "t": 13.5,
+      "total": 125
+     },
+     {
+      "t": 13.75,
+      "total": 115
+     },
+     {
+      "t": 14.0,
+      "total": 133
+     },
+     {
+      "t": 14.25,
+      "total": 120
+     },
+     {
+      "t": 14.5,
+      "total": 105
+     },
+     {
+      "t": 14.75,
+      "total": 137
+     },
+     {
+      "t": 15.0,
+      "total": 114
+     },
+     {
+      "t": 15.25,
+      "total": 130
+     },
+     {
+      "t": 15.5,
+      "total": 117
+     },
+     {
+      "t": 15.75,
+      "total": 122
+     },
+     {
+      "t": 16.0,
+      "total": 126
+     },
+     {
+      "t": 16.25,
+      "total": 118
+     },
+     {
+      "t": 16.5,
+      "total": 119
+     },
+     {
+      "t": 16.75,
+      "total": 127
+     },
+     {
+      "t": 17.0,
+      "total": 117
+     },
+     {
+      "t": 17.25,
+      "total": 129
+     },
+     {
+      "t": 17.5,
+      "total": 120
+     },
+     {
+      "t": 17.75,
+      "total": 132
+     },
+     {
+      "t": 18.0,
+      "total": 119
+     },
+     {
+      "t": 18.25,
+      "total": 126
+     },
+     {
+      "t": 18.5,
+      "total": 121
+     },
+     {
+      "t": 18.75,
+      "total": 118
+     },
+     {
+      "t": 19.0,
+      "total": 129
+     },
+     {
+      "t": 19.25,
+      "total": 119
+     },
+     {
+      "t": 19.5,
+      "total": 120
+     },
+     {
+      "t": 19.75,
+      "total": 127
+     },
+     {
+      "t": 20.0,
+      "total": 3
+     }
+    ]
+   }
+  ],
+  "backoff-full-jitter": [
+   {
+    "config": "backoff-full-jitter",
+    "description": "exponential 0.1 s x2 (cap 5 s), full jitter, 6 attempts, no deadline",
+    "wall_s": 20.117,
+    "logical_calls": 7190,
+    "successful_calls": 7062,
+    "failed_calls": 128,
+    "failure_outcomes": {
+     "503": 128
+    },
+    "server_requests": 8027,
+    "server_by_status": {
+     "200": 7062,
+     "503": 965
+    },
+    "retry_amplification": 1.116,
+    "outage_server_requests": 968,
+    "outage_peak_rps": 608,
+    "calls_started_in_outage": 176,
+    "latency_p50_s": 0.002,
+    "latency_p95_s": 0.0098,
+    "latency_max_s": 2.8802,
+    "outage_latency_p95_s": 2.4109,
+    "outage_latency_max_s": 2.8802,
+    "outage_failed_calls": 128,
+    "first_success_after_outage_s": 0.0051,
+    "recovery_time_s": 1.0,
+    "timeline": [
+     {
+      "t": 0.0,
+      "total": 121
+     },
+     {
+      "t": 0.25,
+      "total": 114
+     },
+     {
+      "t": 0.5,
+      "total": 128
+     },
+     {
+      "t": 0.75,
+      "total": 125
+     },
+     {
+      "t": 1.0,
+      "total": 118
+     },
+     {
+      "t": 1.25,
+      "total": 124
+     },
+     {
+      "t": 1.5,
+      "total": 84
+     },
+     {
+      "t": 1.75,
+      "total": 93
+     },
+     {
+      "t": 2.0,
+      "total": 138
+     },
+     {
+      "t": 2.25,
+      "total": 115
+     },
+     {
+      "t": 2.5,
+      "total": 129
+     },
+     {
+      "t": 2.75,
+      "total": 121
+     },
+     {
+      "t": 3.0,
+      "total": 121
+     },
+     {
+      "t": 3.25,
+      "total": 120
+     },
+     {
+      "t": 3.5,
+      "total": 118
+     },
+     {
+      "t": 3.75,
+      "total": 122
+     },
+     {
+      "t": 4.0,
+      "total": 124
+     },
+     {
+      "t": 4.25,
+      "total": 124
+     },
+     {
+      "t": 4.5,
+      "total": 123
+     },
+     {
+      "t": 4.75,
+      "total": 120
+     },
+     {
+      "t": 5.0,
+      "total": 152
+     },
+     {
+      "t": 5.25,
+      "total": 45
+     },
+     {
+      "t": 5.5,
+      "total": 37
+     },
+     {
+      "t": 5.75,
+      "total": 33
+     },
+     {
+      "t": 6.0,
+      "total": 33
+     },
+     {
+      "t": 6.25,
+      "total": 39
+     },
+     {
+      "t": 6.5,
+      "total": 47
+     },
+     {
+      "t": 6.75,
+      "total": 39
+     },
+     {
+      "t": 7.0,
+      "total": 41
+     },
+     {
+      "t": 7.25,
+      "total": 54
+     },
+     {
+      "t": 7.5,
+      "total": 42
+     },
+     {
+      "t": 7.75,
+      "total": 47
+     },
+     {
+      "t": 8.0,
+      "total": 52
+     },
+     {
+      "t": 8.25,
+      "total": 39
+     },
+     {
+      "t": 8.5,
+      "total": 43
+     },
+     {
+      "t": 8.75,
+      "total": 34
+     },
+     {
+      "t": 9.0,
+      "total": 55
+     },
+     {
+      "t": 9.25,
+      "total": 35
+     },
+     {
+      "t": 9.5,
+      "total": 47
+     },
+     {
+      "t": 9.75,
+      "total": 54
+     },
+     {
+      "t": 10.0,
+      "total": 48
+     },
+     {
+      "t": 10.25,
+      "total": 77
+     },
+     {
+      "t": 10.5,
+      "total": 98
+     },
+     {
+      "t": 10.75,
+      "total": 102
+     },
+     {
+      "t": 11.0,
+      "total": 115
+     },
+     {
+      "t": 11.25,
+      "total": 120
+     },
+     {
+      "t": 11.5,
+      "total": 121
+     },
+     {
+      "t": 11.75,
+      "total": 121
+     },
+     {
+      "t": 12.0,
+      "total": 122
+     },
+     {
+      "t": 12.25,
+      "total": 118
+     },
+     {
+      "t": 12.5,
+      "total": 117
+     },
+     {
+      "t": 12.75,
+      "total": 129
+     },
+     {
+      "t": 13.0,
+      "total": 119
+     },
+     {
+      "t": 13.25,
+      "total": 125
+     },
+     {
+      "t": 13.5,
+      "total": 122
+     },
+     {
+      "t": 13.75,
+      "total": 123
+     },
+     {
+      "t": 14.0,
+      "total": 121
+     },
+     {
+      "t": 14.25,
+      "total": 126
+     },
+     {
+      "t": 14.5,
+      "total": 120
+     },
+     {
+      "t": 14.75,
+      "total": 121
+     },
+     {
+      "t": 15.0,
+      "total": 120
+     },
+     {
+      "t": 15.25,
+      "total": 109
+     },
+     {
+      "t": 15.5,
+      "total": 129
+     },
+     {
+      "t": 15.75,
+      "total": 120
+     },
+     {
+      "t": 16.0,
+      "total": 125
+     },
+     {
+      "t": 16.25,
+      "total": 115
+     },
+     {
+      "t": 16.5,
+      "total": 118
+     },
+     {
+      "t": 16.75,
+      "total": 120
+     },
+     {
+      "t": 17.0,
+      "total": 124
+     },
+     {
+      "t": 17.25,
+      "total": 117
+     },
+     {
+      "t": 17.5,
+      "total": 122
+     },
+     {
+      "t": 17.75,
+      "total": 122
+     },
+     {
+      "t": 18.0,
+      "total": 121
+     },
+     {
+      "t": 18.25,
+      "total": 126
+     },
+     {
+      "t": 18.5,
+      "total": 116
+     },
+     {
+      "t": 18.75,
+      "total": 125
+     },
+     {
+      "t": 19.0,
+      "total": 120
+     },
+     {
+      "t": 19.25,
+      "total": 115
+     },
+     {
+      "t": 19.5,
+      "total": 128
+     },
+     {
+      "t": 19.75,
+      "total": 120
+     }
+    ]
+   },
+   {
+    "config": "backoff-full-jitter",
+    "description": "exponential 0.1 s x2 (cap 5 s), full jitter, 6 attempts, no deadline",
+    "wall_s": 20.111,
+    "logical_calls": 7206,
+    "successful_calls": 7074,
+    "failed_calls": 132,
+    "failure_outcomes": {
+     "503": 132
+    },
+    "server_requests": 8054,
+    "server_by_status": {
+     "200": 7074,
+     "503": 980
+    },
+    "retry_amplification": 1.118,
+    "outage_server_requests": 980,
+    "outage_peak_rps": 532,
+    "calls_started_in_outage": 179,
+    "latency_p50_s": 0.0019,
+    "latency_p95_s": 0.0102,
+    "latency_max_s": 2.5666,
+    "outage_latency_p95_s": 2.3928,
+    "outage_latency_max_s": 2.5666,
+    "outage_failed_calls": 132,
+    "first_success_after_outage_s": 0.0049,
+    "recovery_time_s": 0.75,
+    "timeline": [
+     {
+      "t": 0.0,
+      "total": 117
+     },
+     {
+      "t": 0.25,
+      "total": 117
+     },
+     {
+      "t": 0.5,
+      "total": 130
+     },
+     {
+      "t": 0.75,
+      "total": 116
+     },
+     {
+      "t": 1.0,
+      "total": 122
+     },
+     {
+      "t": 1.25,
+      "total": 119
+     },
+     {
+      "t": 1.5,
+      "total": 124
+     },
+     {
+      "t": 1.75,
+      "total": 121
+     },
+     {
+      "t": 2.0,
+      "total": 125
+     },
+     {
+      "t": 2.25,
+      "total": 121
+     },
+     {
+      "t": 2.5,
+      "total": 124
+     },
+     {
+      "t": 2.75,
+      "total": 84
+     },
+     {
+      "t": 3.0,
+      "total": 124
+     },
+     {
+      "t": 3.25,
+      "total": 114
+     },
+     {
+      "t": 3.5,
+      "total": 125
+     },
+     {
+      "t": 3.75,
+      "total": 117
+     },
+     {
+      "t": 4.0,
+      "total": 132
+     },
+     {
+      "t": 4.25,
+      "total": 118
+     },
+     {
+      "t": 4.5,
+      "total": 129
+     },
+     {
+      "t": 4.75,
+      "total": 118
+     },
+     {
+      "t": 5.0,
+      "total": 133
+     },
+     {
+      "t": 5.25,
+      "total": 60
+     },
+     {
+      "t": 5.5,
+      "total": 30
+     },
+     {
+      "t": 5.75,
+      "total": 32
+     },
+     {
+      "t": 6.0,
+      "total": 36
+     },
+     {
+      "t": 6.25,
+      "total": 40
+     },
+     {
+      "t": 6.5,
+      "total": 54
+     },
+     {
+      "t": 6.75,
+      "total": 49
+     },
+     {
+      "t": 7.0,
+      "total": 43
+     },
+     {
+      "t": 7.25,
+      "total": 38
+     },
+     {
+      "t": 7.5,
+      "total": 52
+     },
+     {
+      "t": 7.75,
+      "total": 47
+     },
+     {
+      "t": 8.0,
+      "total": 33
+     },
+     {
+      "t": 8.25,
+      "total": 43
+     },
+     {
+      "t": 8.5,
+      "total": 71
+     },
+     {
+      "t": 8.75,
+      "total": 38
+     },
+     {
+      "t": 9.0,
+      "total": 52
+     },
+     {
+      "t": 9.25,
+      "total": 39
+     },
+     {
+      "t": 9.5,
+      "total": 45
+     },
+     {
+      "t": 9.75,
+      "total": 45
+     },
+     {
+      "t": 10.0,
+      "total": 57
+     },
+     {
+      "t": 10.25,
+      "total": 73
+     },
+     {
+      "t": 10.5,
+      "total": 101
+     },
+     {
+      "t": 10.75,
+      "total": 109
+     },
+     {
+      "t": 11.0,
+      "total": 122
+     },
+     {
+      "t": 11.25,
+      "total": 105
+     },
+     {
+      "t": 11.5,
+      "total": 112
+     },
+     {
+      "t": 11.75,
+      "total": 133
+     },
+     {
+      "t": 12.0,
+      "total": 113
+     },
+     {
+      "t": 12.25,
+      "total": 129
+     },
+     {
+      "t": 12.5,
+      "total": 117
+     },
+     {
+      "t": 12.75,
+      "total": 128
+     },
+     {
+      "t": 13.0,
+      "total": 118
+     },
+     {
+      "t": 13.25,
+      "total": 119
+     },
+     {
+      "t": 13.5,
+      "total": 118
+     },
+     {
+      "t": 13.75,
+      "total": 121
+     },
+     {
+      "t": 14.0,
+      "total": 124
+     },
+     {
+      "t": 14.25,
+      "total": 120
+     },
+     {
+      "t": 14.5,
+      "total": 117
+     },
+     {
+      "t": 14.75,
+      "total": 120
+     },
+     {
+      "t": 15.0,
+      "total": 129
+     },
+     {
+      "t": 15.25,
+      "total": 119
+     },
+     {
+      "t": 15.5,
+      "total": 118
+     },
+     {
+      "t": 15.75,
+      "total": 126
+     },
+     {
+      "t": 16.0,
+      "total": 121
+     },
+     {
+      "t": 16.25,
+      "total": 115
+     },
+     {
+      "t": 16.5,
+      "total": 108
+     },
+     {
+      "t": 16.75,
+      "total": 133
+     },
+     {
+      "t": 17.0,
+      "total": 121
+     },
+     {
+      "t": 17.25,
+      "total": 122
+     },
+     {
+      "t": 17.5,
+      "total": 126
+     },
+     {
+      "t": 17.75,
+      "total": 116
+     },
+     {
+      "t": 18.0,
+      "total": 122
+     },
+     {
+      "t": 18.25,
+      "total": 121
+     },
+     {
+      "t": 18.5,
+      "total": 125
+     },
+     {
+      "t": 18.75,
+      "total": 115
+     },
+     {
+      "t": 19.0,
+      "total": 123
+     },
+     {
+      "t": 19.25,
+      "total": 121
+     },
+     {
+      "t": 19.5,
+      "total": 121
+     },
+     {
+      "t": 19.75,
+      "total": 119
+     }
+    ]
+   },
+   {
+    "config": "backoff-full-jitter",
+    "description": "exponential 0.1 s x2 (cap 5 s), full jitter, 6 attempts, no deadline",
+    "wall_s": 20.169,
+    "logical_calls": 7261,
+    "successful_calls": 7128,
+    "failed_calls": 133,
+    "failure_outcomes": {
+     "503": 133
+    },
+    "server_requests": 8122,
+    "server_by_status": {
+     "200": 7128,
+     "503": 994
+    },
+    "retry_amplification": 1.119,
+    "outage_server_requests": 995,
+    "outage_peak_rps": 568,
+    "calls_started_in_outage": 180,
+    "latency_p50_s": 0.0016,
+    "latency_p95_s": 0.0052,
+    "latency_max_s": 2.6208,
+    "outage_latency_p95_s": 2.3905,
+    "outage_latency_max_s": 2.6208,
+    "outage_failed_calls": 133,
+    "first_success_after_outage_s": 0.0035,
+    "recovery_time_s": 0.75,
+    "timeline": [
+     {
+      "t": 0.0,
+      "total": 63
+     },
+     {
+      "t": 0.25,
+      "total": 137
+     },
+     {
+      "t": 0.5,
+      "total": 109
+     },
+     {
+      "t": 0.75,
+      "total": 125
+     },
+     {
+      "t": 1.0,
+      "total": 126
+     },
+     {
+      "t": 1.25,
+      "total": 112
+     },
+     {
+      "t": 1.5,
+      "total": 129
+     },
+     {
+      "t": 1.75,
+      "total": 122
+     },
+     {
+      "t": 2.0,
+      "total": 128
+     },
+     {
+      "t": 2.25,
+      "total": 118
+     },
+     {
+      "t": 2.5,
+      "total": 122
+     },
+     {
+      "t": 2.75,
+      "total": 123
+     },
+     {
+      "t": 3.0,
+      "total": 122
+     },
+     {
+      "t": 3.25,
+      "total": 124
+     },
+     {
+      "t": 3.5,
+      "total": 118
+     },
+     {
+      "t": 3.75,
+      "total": 126
+     },
+     {
+      "t": 4.0,
+      "total": 122
+     },
+     {
+      "t": 4.25,
+      "total": 120
+     },
+     {
+      "t": 4.5,
+      "total": 125
+     },
+     {
+      "t": 4.75,
+      "total": 121
+     },
+     {
+      "t": 5.0,
+      "total": 142
+     },
+     {
+      "t": 5.25,
+      "total": 52
+     },
+     {
+      "t": 5.5,
+      "total": 37
+     },
+     {
+      "t": 5.75,
+      "total": 26
+     },
+     {
+      "t": 6.0,
+      "total": 34
+     },
+     {
+      "t": 6.25,
+      "total": 35
+     },
+     {
+      "t": 6.5,
+      "total": 52
+     },
+     {
+      "t": 6.75,
+      "total": 43
+     },
+     {
+      "t": 7.0,
+      "total": 49
+     },
+     {
+      "t": 7.25,
+      "total": 57
+     },
+     {
+      "t": 7.5,
+      "total": 47
+     },
+     {
+      "t": 7.75,
+      "total": 56
+     },
+     {
+      "t": 8.0,
+      "total": 47
+     },
+     {
+      "t": 8.25,
+      "total": 43
+     },
+     {
+      "t": 8.5,
+      "total": 46
+     },
+     {
+      "t": 8.75,
+      "total": 44
+     },
+     {
+      "t": 9.0,
+      "total": 51
+     },
+     {
+      "t": 9.25,
+      "total": 44
+     },
+     {
+      "t": 9.5,
+      "total": 47
+     },
+     {
+      "t": 9.75,
+      "total": 43
+     },
+     {
+      "t": 10.0,
+      "total": 47
+     },
+     {
+      "t": 10.25,
+      "total": 88
+     },
+     {
+      "t": 10.5,
+      "total": 105
+     },
+     {
+      "t": 10.75,
+      "total": 119
+     },
+     {
+      "t": 11.0,
+      "total": 124
+     },
+     {
+      "t": 11.25,
+      "total": 121
+     },
+     {
+      "t": 11.5,
+      "total": 129
+     },
+     {
+      "t": 11.75,
+      "total": 116
+     },
+     {
+      "t": 12.0,
+      "total": 126
+     },
+     {
+      "t": 12.25,
+      "total": 118
+     },
+     {
+      "t": 12.5,
+      "total": 126
+     },
+     {
+      "t": 12.75,
+      "total": 122
+     },
+     {
+      "t": 13.0,
+      "total": 123
+     },
+     {
+      "t": 13.25,
+      "total": 119
+     },
+     {
+      "t": 13.5,
+      "total": 125
+     },
+     {
+      "t": 13.75,
+      "total": 120
+     },
+     {
+      "t": 14.0,
+      "total": 105
+     },
+     {
+      "t": 14.25,
+      "total": 132
+     },
+     {
+      "t": 14.5,
+      "total": 118
+     },
+     {
+      "t": 14.75,
+      "total": 121
+     },
+     {
+      "t": 15.0,
+      "total": 122
+     },
+     {
+      "t": 15.25,
+      "total": 125
+     },
+     {
+      "t": 15.5,
+      "total": 119
+     },
+     {
+      "t": 15.75,
+      "total": 118
+     },
+     {
+      "t": 16.0,
+      "total": 129
+     },
+     {
+      "t": 16.25,
+      "total": 122
+     },
+     {
+      "t": 16.5,
+      "total": 126
+     },
+     {
+      "t": 16.75,
+      "total": 122
+     },
+     {
+      "t": 17.0,
+      "total": 121
+     },
+     {
+      "t": 17.25,
+      "total": 121
+     },
+     {
+      "t": 17.5,
+      "total": 129
+     },
+     {
+      "t": 17.75,
+      "total": 114
+     },
+     {
+      "t": 18.0,
+      "total": 127
+     },
+     {
+      "t": 18.25,
+      "total": 118
+     },
+     {
+      "t": 18.5,
+      "total": 128
+     },
+     {
+      "t": 18.75,
+      "total": 118
+     },
+     {
+      "t": 19.0,
+      "total": 123
+     },
+     {
+      "t": 19.25,
+      "total": 121
+     },
+     {
+      "t": 19.5,
+      "total": 123
+     },
+     {
+      "t": 19.75,
+      "total": 103
+     },
+     {
+      "t": 20.0,
+      "total": 2
+     }
+    ]
+   }
+  ],
+  "resilient": [
+   {
+    "config": "resilient",
+    "description": "exponential 0.1 s x2 (cap 5 s), full jitter, 6 attempts, 2 s deadline, 15 req/s token bucket (burst 5) per client",
+    "wall_s": 20.113,
+    "logical_calls": 7253,
+    "successful_calls": 7082,
+    "failed_calls": 171,
+    "failure_outcomes": {
+     "503": 120,
+     "DeadlineExceeded": 51
+    },
+    "server_requests": 8224,
+    "server_by_status": {
+     "200": 7083,
+     "503": 1141
+    },
+    "retry_amplification": 1.134,
+    "outage_server_requests": 1139,
+    "outage_peak_rps": 568,
+    "calls_started_in_outage": 215,
+    "latency_p50_s": 0.0021,
+    "latency_p95_s": 0.0167,
+    "latency_max_s": 2.0016,
+    "outage_latency_p95_s": 1.8682,
+    "outage_latency_max_s": 2.0016,
+    "outage_failed_calls": 171,
+    "first_success_after_outage_s": 0.0101,
+    "recovery_time_s": 0.5,
+    "timeline": [
+     {
+      "t": 0.0,
+      "total": 85
+     },
+     {
+      "t": 0.25,
+      "total": 103
+     },
+     {
+      "t": 0.5,
+      "total": 115
+     },
+     {
+      "t": 0.75,
+      "total": 130
+     },
+     {
+      "t": 1.0,
+      "total": 117
+     },
+     {
+      "t": 1.25,
+      "total": 120
+     },
+     {
+      "t": 1.5,
+      "total": 124
+     },
+     {
+      "t": 1.75,
+      "total": 118
+     },
+     {
+      "t": 2.0,
+      "total": 123
+     },
+     {
+      "t": 2.25,
+      "total": 120
+     },
+     {
+      "t": 2.5,
+      "total": 120
+     },
+     {
+      "t": 2.75,
+      "total": 121
+     },
+     {
+      "t": 3.0,
+      "total": 120
+     },
+     {
+      "t": 3.25,
+      "total": 121
+     },
+     {
+      "t": 3.5,
+      "total": 123
+     },
+     {
+      "t": 3.75,
+      "total": 115
+     },
+     {
+      "t": 4.0,
+      "total": 123
+     },
+     {
+      "t": 4.25,
+      "total": 127
+     },
+     {
+      "t": 4.5,
+      "total": 120
+     },
+     {
+      "t": 4.75,
+      "total": 125
+     },
+     {
+      "t": 5.0,
+      "total": 142
+     },
+     {
+      "t": 5.25,
+      "total": 49
+     },
+     {
+      "t": 5.5,
+      "total": 40
+     },
+     {
+      "t": 5.75,
+      "total": 42
+     },
+     {
+      "t": 6.0,
+      "total": 54
+     },
+     {
+      "t": 6.25,
+      "total": 61
+     },
+     {
+      "t": 6.5,
+      "total": 63
+     },
+     {
+      "t": 6.75,
+      "total": 54
+     },
+     {
+      "t": 7.0,
+      "total": 48
+     },
+     {
+      "t": 7.25,
+      "total": 45
+     },
+     {
+      "t": 7.5,
+      "total": 53
+     },
+     {
+      "t": 7.75,
+      "total": 57
+     },
+     {
+      "t": 8.0,
+      "total": 49
+     },
+     {
+      "t": 8.25,
+      "total": 53
+     },
+     {
+      "t": 8.5,
+      "total": 68
+     },
+     {
+      "t": 8.75,
+      "total": 55
+     },
+     {
+      "t": 9.0,
+      "total": 46
+     },
+     {
+      "t": 9.25,
+      "total": 47
+     },
+     {
+      "t": 9.5,
+      "total": 48
+     },
+     {
+      "t": 9.75,
+      "total": 65
+     },
+     {
+      "t": 10.0,
+      "total": 67
+     },
+     {
+      "t": 10.25,
+      "total": 100
+     },
+     {
+      "t": 10.5,
+      "total": 117
+     },
+     {
+      "t": 10.75,
+      "total": 116
+     },
+     {
+      "t": 11.0,
+      "total": 120
+     },
+     {
+      "t": 11.25,
+      "total": 121
+     },
+     {
+      "t": 11.5,
+      "total": 121
+     },
+     {
+      "t": 11.75,
+      "total": 124
+     },
+     {
+      "t": 12.0,
+      "total": 121
+     },
+     {
+      "t": 12.25,
+      "total": 112
+     },
+     {
+      "t": 12.5,
+      "total": 120
+     },
+     {
+      "t": 12.75,
+      "total": 128
+     },
+     {
+      "t": 13.0,
+      "total": 94
+     },
+     {
+      "t": 13.25,
+      "total": 132
+     },
+     {
+      "t": 13.5,
+      "total": 118
+     },
+     {
+      "t": 13.75,
+      "total": 121
+     },
+     {
+      "t": 14.0,
+      "total": 124
+     },
+     {
+      "t": 14.25,
+      "total": 115
+     },
+     {
+      "t": 14.5,
+      "total": 130
+     },
+     {
+      "t": 14.75,
+      "total": 114
+     },
+     {
+      "t": 15.0,
+      "total": 129
+     },
+     {
+      "t": 15.25,
+      "total": 115
+     },
+     {
+      "t": 15.5,
+      "total": 119
+     },
+     {
+      "t": 15.75,
+      "total": 130
+     },
+     {
+      "t": 16.0,
+      "total": 112
+     },
+     {
+      "t": 16.25,
+      "total": 126
+     },
+     {
+      "t": 16.5,
+      "total": 120
+     },
+     {
+      "t": 16.75,
+      "total": 118
+     },
+     {
+      "t": 17.0,
+      "total": 123
+     },
+     {
+      "t": 17.25,
+      "total": 123
+     },
+     {
+      "t": 17.5,
+      "total": 117
+     },
+     {
+      "t": 17.75,
+      "total": 123
+     },
+     {
+      "t": 18.0,
+      "total": 94
+     },
+     {
+      "t": 18.25,
+      "total": 115
+     },
+     {
+      "t": 18.5,
+      "total": 130
+     },
+     {
+      "t": 18.75,
+      "total": 115
+     },
+     {
+      "t": 19.0,
+      "total": 122
+     },
+     {
+      "t": 19.25,
+      "total": 127
+     },
+     {
+      "t": 19.5,
+      "total": 119
+     },
+     {
+      "t": 19.75,
+      "total": 122
+     },
+     {
+      "t": 20.0,
+      "total": 1
+     }
+    ]
+   },
+   {
+    "config": "resilient",
+    "description": "exponential 0.1 s x2 (cap 5 s), full jitter, 6 attempts, 2 s deadline, 15 req/s token bucket (burst 5) per client",
+    "wall_s": 20.104,
+    "logical_calls": 7239,
+    "successful_calls": 7074,
+    "failed_calls": 165,
+    "failure_outcomes": {
+     "503": 122,
+     "DeadlineExceeded": 43
+    },
+    "server_requests": 8206,
+    "server_by_status": {
+     "200": 7074,
+     "503": 1132
+    },
+    "retry_amplification": 1.134,
+    "outage_server_requests": 1131,
+    "outage_peak_rps": 560,
+    "calls_started_in_outage": 213,
+    "latency_p50_s": 0.0018,
+    "latency_p95_s": 0.0128,
+    "latency_max_s": 2.0464,
+    "outage_latency_p95_s": 1.9096,
+    "outage_latency_max_s": 2.0464,
+    "outage_failed_calls": 165,
+    "first_success_after_outage_s": 0.0068,
+    "recovery_time_s": 0.75,
+    "timeline": [
+     {
+      "t": 0.0,
+      "total": 117
+     },
+     {
+      "t": 0.25,
+      "total": 126
+     },
+     {
+      "t": 0.5,
+      "total": 122
+     },
+     {
+      "t": 0.75,
+      "total": 122
+     },
+     {
+      "t": 1.0,
+      "total": 118
+     },
+     {
+      "t": 1.25,
+      "total": 57
+     },
+     {
+      "t": 1.5,
+      "total": 143
+     },
+     {
+      "t": 1.75,
+      "total": 111
+     },
+     {
+      "t": 2.0,
+      "total": 127
+     },
+     {
+      "t": 2.25,
+      "total": 120
+     },
+     {
+      "t": 2.5,
+      "total": 121
+     },
+     {
+      "t": 2.75,
+      "total": 123
+     },
+     {
+      "t": 3.0,
+      "total": 120
+     },
+     {
+      "t": 3.25,
+      "total": 122
+     },
+     {
+      "t": 3.5,
+      "total": 123
+     },
+     {
+      "t": 3.75,
+      "total": 122
+     },
+     {
+      "t": 4.0,
+      "total": 121
+     },
+     {
+      "t": 4.25,
+      "total": 123
+     },
+     {
+      "t": 4.5,
+      "total": 127
+     },
+     {
+      "t": 4.75,
+      "total": 123
+     },
+     {
+      "t": 5.0,
+      "total": 140
+     },
+     {
+      "t": 5.25,
+      "total": 53
+     },
+     {
+      "t": 5.5,
+      "total": 29
+     },
+     {
+      "t": 5.75,
+      "total": 42
+     },
+     {
+      "t": 6.0,
+      "total": 58
+     },
+     {
+      "t": 6.25,
+      "total": 50
+     },
+     {
+      "t": 6.5,
+      "total": 62
+     },
+     {
+      "t": 6.75,
+      "total": 61
+     },
+     {
+      "t": 7.0,
+      "total": 60
+     },
+     {
+      "t": 7.25,
+      "total": 42
+     },
+     {
+      "t": 7.5,
+      "total": 46
+     },
+     {
+      "t": 7.75,
+      "total": 49
+     },
+     {
+      "t": 8.0,
+      "total": 45
+     },
+     {
+      "t": 8.25,
+      "total": 54
+     },
+     {
+      "t": 8.5,
+      "total": 61
+     },
+     {
+      "t": 8.75,
+      "total": 52
+     },
+     {
+      "t": 9.0,
+      "total": 50
+     },
+     {
+      "t": 9.25,
+      "total": 53
+     },
+     {
+      "t": 9.5,
+      "total": 71
+     },
+     {
+      "t": 9.75,
+      "total": 53
+     },
+     {
+      "t": 10.0,
+      "total": 57
+     },
+     {
+      "t": 10.25,
+      "total": 91
+     },
+     {
+      "t": 10.5,
+      "total": 100
+     },
+     {
+      "t": 10.75,
+      "total": 119
+     },
+     {
+      "t": 11.0,
+      "total": 119
+     },
+     {
+      "t": 11.25,
+      "total": 122
+     },
+     {
+      "t": 11.5,
+      "total": 123
+     },
+     {
+      "t": 11.75,
+      "total": 117
+     },
+     {
+      "t": 12.0,
+      "total": 126
+     },
+     {
+      "t": 12.25,
+      "total": 114
+     },
+     {
+      "t": 12.5,
+      "total": 127
+     },
+     {
+      "t": 12.75,
+      "total": 119
+     },
+     {
+      "t": 13.0,
+      "total": 117
+     },
+     {
+      "t": 13.25,
+      "total": 124
+     },
+     {
+      "t": 13.5,
+      "total": 120
+     },
+     {
+      "t": 13.75,
+      "total": 122
+     },
+     {
+      "t": 14.0,
+      "total": 121
+     },
+     {
+      "t": 14.25,
+      "total": 106
+     },
+     {
+      "t": 14.5,
+      "total": 117
+     },
+     {
+      "t": 14.75,
+      "total": 128
+     },
+     {
+      "t": 15.0,
+      "total": 117
+     },
+     {
+      "t": 15.25,
+      "total": 123
+     },
+     {
+      "t": 15.5,
+      "total": 121
+     },
+     {
+      "t": 15.75,
+      "total": 124
+     },
+     {
+      "t": 16.0,
+      "total": 122
+     },
+     {
+      "t": 16.25,
+      "total": 123
+     },
+     {
+      "t": 16.5,
+      "total": 125
+     },
+     {
+      "t": 16.75,
+      "total": 119
+     },
+     {
+      "t": 17.0,
+      "total": 126
+     },
+     {
+      "t": 17.25,
+      "total": 122
+     },
+     {
+      "t": 17.5,
+      "total": 117
+     },
+     {
+      "t": 17.75,
+      "total": 124
+     },
+     {
+      "t": 18.0,
+      "total": 122
+     },
+     {
+      "t": 18.25,
+      "total": 122
+     },
+     {
+      "t": 18.5,
+      "total": 120
+     },
+     {
+      "t": 18.75,
+      "total": 123
+     },
+     {
+      "t": 19.0,
+      "total": 123
+     },
+     {
+      "t": 19.25,
+      "total": 118
+     },
+     {
+      "t": 19.5,
+      "total": 100
+     },
+     {
+      "t": 19.75,
+      "total": 105
+     },
+     {
+      "t": 20.0,
+      "total": 2
+     }
+    ]
+   },
+   {
+    "config": "resilient",
+    "description": "exponential 0.1 s x2 (cap 5 s), full jitter, 6 attempts, 2 s deadline, 15 req/s token bucket (burst 5) per client",
+    "wall_s": 20.106,
+    "logical_calls": 7244,
+    "successful_calls": 7082,
+    "failed_calls": 162,
+    "failure_outcomes": {
+     "503": 124,
+     "DeadlineExceeded": 38
+    },
+    "server_requests": 8210,
+    "server_by_status": {
+     "200": 7082,
+     "503": 1128
+    },
+    "retry_amplification": 1.133,
+    "outage_server_requests": 1129,
+    "outage_peak_rps": 572,
+    "calls_started_in_outage": 211,
+    "latency_p50_s": 0.0018,
+    "latency_p95_s": 0.0186,
+    "latency_max_s": 2.0007,
+    "outage_latency_p95_s": 1.891,
+    "outage_latency_max_s": 2.0007,
+    "outage_failed_calls": 162,
+    "first_success_after_outage_s": 0.0044,
+    "recovery_time_s": 0.5,
+    "timeline": [
+     {
+      "t": 0.0,
+      "total": 111
+     },
+     {
+      "t": 0.25,
+      "total": 129
+     },
+     {
+      "t": 0.5,
+      "total": 115
+     },
+     {
+      "t": 0.75,
+      "total": 127
+     },
+     {
+      "t": 1.0,
+      "total": 120
+     },
+     {
+      "t": 1.25,
+      "total": 122
+     },
+     {
+      "t": 1.5,
+      "total": 121
+     },
+     {
+      "t": 1.75,
+      "total": 121
+     },
+     {
+      "t": 2.0,
+      "total": 127
+     },
+     {
+      "t": 2.25,
+      "total": 120
+     },
+     {
+      "t": 2.5,
+      "total": 118
+     },
+     {
+      "t": 2.75,
+      "total": 129
+     },
+     {
+      "t": 3.0,
+      "total": 118
+     },
+     {
+      "t": 3.25,
+      "total": 124
+     },
+     {
+      "t": 3.5,
+      "total": 121
+     },
+     {
+      "t": 3.75,
+      "total": 123
+     },
+     {
+      "t": 4.0,
+      "total": 118
+     },
+     {
+      "t": 4.25,
+      "total": 127
+     },
+     {
+      "t": 4.5,
+      "total": 67
+     },
+     {
+      "t": 4.75,
+      "total": 101
+     },
+     {
+      "t": 5.0,
+      "total": 143
+     },
+     {
+      "t": 5.25,
+      "total": 55
+     },
+     {
+      "t": 5.5,
+      "total": 34
+     },
+     {
+      "t": 5.75,
+      "total": 32
+     },
+     {
+      "t": 6.0,
+      "total": 53
+     },
+     {
+      "t": 6.25,
+      "total": 65
+     },
+     {
+      "t": 6.5,
+      "total": 59
+     },
+     {
+      "t": 6.75,
+      "total": 50
+     },
+     {
+      "t": 7.0,
+      "total": 53
+     },
+     {
+      "t": 7.25,
+      "total": 46
+     },
+     {
+      "t": 7.5,
+      "total": 43
+     },
+     {
+      "t": 7.75,
+      "total": 81
+     },
+     {
+      "t": 8.0,
+      "total": 58
+     },
+     {
+      "t": 8.25,
+      "total": 48
+     },
+     {
+      "t": 8.5,
+      "total": 43
+     },
+     {
+      "t": 8.75,
+      "total": 42
+     },
+     {
+      "t": 9.0,
+      "total": 61
+     },
+     {
+      "t": 9.25,
+      "total": 63
+     },
+     {
+      "t": 9.5,
+      "total": 52
+     },
+     {
+      "t": 9.75,
+      "total": 48
+     },
+     {
+      "t": 10.0,
+      "total": 64
+     },
+     {
+      "t": 10.25,
+      "total": 96
+     },
+     {
+      "t": 10.5,
+      "total": 112
+     },
+     {
+      "t": 10.75,
+      "total": 123
+     },
+     {
+      "t": 11.0,
+      "total": 120
+     },
+     {
+      "t": 11.25,
+      "total": 119
+     },
+     {
+      "t": 11.5,
+      "total": 126
+     },
+     {
+      "t": 11.75,
+      "total": 120
+     },
+     {
+      "t": 12.0,
+      "total": 119
+     },
+     {
+      "t": 12.25,
+      "total": 127
+     },
+     {
+      "t": 12.5,
+      "total": 118
+     },
+     {
+      "t": 12.75,
+      "total": 70
+     },
+     {
+      "t": 13.0,
+      "total": 141
+     },
+     {
+      "t": 13.25,
+      "total": 110
+     },
+     {
+      "t": 13.5,
+      "total": 126
+     },
+     {
+      "t": 13.75,
+      "total": 120
+     },
+     {
+      "t": 14.0,
+      "total": 125
+     },
+     {
+      "t": 14.25,
+      "total": 120
+     },
+     {
+      "t": 14.5,
+      "total": 122
+     },
+     {
+      "t": 14.75,
+      "total": 120
+     },
+     {
+      "t": 15.0,
+      "total": 114
+     },
+     {
+      "t": 15.25,
+      "total": 127
+     },
+     {
+      "t": 15.5,
+      "total": 121
+     },
+     {
+      "t": 15.75,
+      "total": 121
+     },
+     {
+      "t": 16.0,
+      "total": 124
+     },
+     {
+      "t": 16.25,
+      "total": 126
+     },
+     {
+      "t": 16.5,
+      "total": 125
+     },
+     {
+      "t": 16.75,
+      "total": 123
+     },
+     {
+      "t": 17.0,
+      "total": 120
+     },
+     {
+      "t": 17.25,
+      "total": 128
+     },
+     {
+      "t": 17.5,
+      "total": 120
+     },
+     {
+      "t": 17.75,
+      "total": 121
+     },
+     {
+      "t": 18.0,
+      "total": 120
+     },
+     {
+      "t": 18.25,
+      "total": 122
+     },
+     {
+      "t": 18.5,
+      "total": 111
+     },
+     {
+      "t": 18.75,
+      "total": 107
+     },
+     {
+      "t": 19.0,
+      "total": 136
+     },
+     {
+      "t": 19.25,
+      "total": 114
+     },
+     {
+      "t": 19.5,
+      "total": 127
+     },
+     {
+      "t": 19.75,
+      "total": 116
+     },
+     {
+      "t": 20.0,
+      "total": 1
+     }
+    ]
+   }
+  ]
+ }
+}

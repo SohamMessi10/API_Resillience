@@ -1,3 +1,91 @@
+# PROGRESS
+
 PROJECT: API Resilience Lab
 CURRENT VERSION: 0.1.0
-CURRENT PHASE / STATUS: Tier 1 in progress (scaffold only)
+CURRENT PHASE / STATUS: Tiers 1-3 VERIFIED locally (library, mock server, experiment, README). Tier 4 (circuit breaker, retry budget) not started. CI workflow has not run on GitHub yet: nothing has been pushed.
+
+ARCHITECTURE:
+1. `resilab.ResilientClient` wraps `httpx.AsyncClient` and runs the retry loop.
+2. `RetryPolicy` (frozen dataclass) decides what is retryable and how long to back off.
+3. `TokenBucket` limits attempts per second on the client; every attempt, retries included, takes a token.
+4. `Clock` (real or fake) is the only source of time, so tests never sleep.
+5. Each attempt emits an `AttemptEvent` to an optional callback and to the `resilab` logger.
+
+TECH STACK (pinned in pyproject.toml, versions checked on PyPI 2026-12-08):
+- Python 3.12.3 locally (requires-python >= 3.11)
+- httpx 0.29.0 (runtime dependency)
+- fastapi 0.165.2 (starlette 1.10.0, pydantic 2.14.4), uvicorn 0.56.0 (mock server)
+- pytest 9.2.0, pytest-asyncio 1.5.0 (asyncio_mode=auto), pytest-cov 7.1.0, ruff 0.17.6
+- setuptools 84.2.1 (build backend)
+
+COMPLETED:
+- Scaffold: pyproject, src layout, ruff + pytest config, MIT license. VERIFIED
+- Clock protocol, RealClock, FakeClock (records sleeps, timeout() guard). VERIFIED
+- Retry-After parser (delay-seconds, decimal seconds, HTTP-date, garbage -> None). VERIFIED
+- RetryPolicy: exponential backoff, full / equal / no jitter, status + exception + method classification. VERIFIED
+- TokenBucket: continuous refill, FIFO lock, max_wait, try_acquire. VERIFIED
+- ResilientClient: retry loop, idempotency gating, overall deadline, Retry-After, rate-limiter hookup, events, logging. VERIFIED
+- Mock server (`mock_server.create_app`): /ok, /status/{code}, /slow, /flaky, /fail-then-ok, /limited, POST /orders (+ lose_first_n), /orders/count, /admin/outage, /admin/stats, /admin/timeline, /admin/reset. VERIFIED (in-process tests + manual uvicorn run)
+- Integration tests: client + server in-process with one shared FakeClock (spec items 15-18). VERIFIED
+- CI workflow (.github/workflows/ci.yml, Python 3.11 + 3.12). IMPLEMENTED (not yet run on GitHub; both versions pass locally)
+- examples/quickstart.py. VERIFIED (run against uvicorn on localhost)
+- Outage experiment (`python -m experiments.outage`): uvicorn subprocess, 50 clients, 4 configs, 3 repeats. VERIFIED (ran 2026-12-08; results committed in experiments/results/)
+- README with design decisions and measured results; usage snippet run against the mock server. VERIFIED
+- Self-audit: documented URL/query-string logging and unauthenticated in-memory mock-server admin endpoints as limitations. VERIFIED (docs)
+- docs/portfolio.md: resume bullets, LinkedIn text, interview points, demo script; numbers only from the committed experiment run. VERIFIED against results.md
+
+NEXT:
+- Soham: decide whether to push to GitHub (pushing was blocked in this session pending approval). Then confirm CI passes.
+- Tier 4 (optional): circuit breaker on the injectable clock, then re-run the experiment; retry budget.
+
+KNOWN BUGS:
+- Deadline overshoot under event-loop load: in the experiment, the slowest call under a 2.000 s deadline took up to 2.046 s (50 clients + server on 4 CPUs). Inherent to cooperative scheduling; documented, not fixed.
+
+TECHNICAL DEBT:
+- Mock server keeps the per-request timeline and orders in memory until /admin/reset.
+- Coverage gaps: a few defensive branches in client.py (e.g. the unreachable loop-exit assertion).
+- Retried requests are rebuilt from the original kwargs each attempt; streaming (generator) bodies cannot be replayed and are not supported for retries.
+- A retryable response that ends in DeadlineExceeded is attached to the exception but does not carry the history extension.
+
+DECISIONS + WHY:
+- Exhaustion on a retryable status returns the last response, with history in `response.extensions["resilab.attempts"]` (read via `resilab.attempt_history`). Keeps the return type a plain `httpx.Response`, so callers' code does not change.
+- Exhaustion on a retryable exception raises `RetriesExhausted` chained to the last error. A non-retryable exception propagates unchanged.
+- A retryable failure on POST/PATCH without `Idempotency-Key` also raises `RetriesExhausted` (attempts=1) with reason text, so all "transport failed and we stopped" outcomes look the same.
+- `DeadlineExceeded` subclasses `TimeoutError` so generic timeout handling still catches it.
+- Retry-After: delay = max(backoff, min(retry_after, max_retry_after)). The clamp only limits the server's request; it never shortens our own backoff.
+- If the next delay is >= the remaining deadline, raise immediately instead of sleeping to fail.
+- Decimal Retry-After values ("1.5") are accepted although RFC 9110 only allows integers; rejecting them would make the client retry *sooner* than asked.
+- Retryable exceptions: ConnectError, ReadError, WriteError, RemoteProtocolError and all four httpx timeouts. Verified class names against httpx 0.29.0.
+- Per-attempt timeout is `min(attempt_timeout, remaining)`; because httpx applies it per phase, the client also wraps each attempt in `clock.timeout(remaining)` (asyncio.timeout for RealClock, no-op for FakeClock).
+- A failing `on_event` callback is logged and ignored, so metrics problems cannot fail requests.
+- Integration tests use httpx.ASGITransport (verified to work with AsyncClient in httpx 0.29.0). Client and server share one FakeClock, so a client Retry-After sleep moves server time and refills the server's bucket deterministically.
+- Mock server reuses resilab.TokenBucket (try_acquire) for /limited.
+- Outage requests may set `start_in_s` so the experiment schedules the outage on the server's clock rather than racing an admin call.
+- POST /orders?lose_first_n=N commits the order, then replaces the response with 503: the exact case where retrying without a key duplicates work.
+- Actions pinned to actions/checkout@v7 and actions/setup-python@v7 (latest major tags per git ls-remote, 2026-12-08).
+- Experiment: clients are built before t0 behind an asyncio.Barrier; httpx.AsyncClient construction (SSL context) otherwise showed up as ~0.5 s of missing load at the start of each run (seen in a smoke run, fixed before the measured runs).
+- Experiment adds a 4th config (full jitter without deadline or bucket) to separate the effect of jitter from the deadline and bucket.
+- Experiment chart: small multiples (one panel per config, shared axes) instead of 4 overlapping lines; colors from the dataviz skill's reference palette.
+- httpx is pinned exactly (==0.29.0) as the handoff asked; a published library would normally use a compatible range.
+
+ENVIRONMENT VARIABLES: none
+
+COMMANDS VERIFIED:
+- `python3.12 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"`
+- `ruff check .` and `ruff format --check .`: clean
+- `pytest -q`: 357 passed (Tier 1, 2026-12-08)
+- `pytest -q`: 394 passed on Python 3.12.3 and on Python 3.11.18 (Tier 2, 2026-12-08)
+- `uvicorn mock_server.app:app --port 8000` + `python examples/quickstart.py`: ran, outputs 200 after 3 attempts and 1 order
+- `python -m experiments.outage --repeats 3`: completed in about 5 min (2026-12-08 04:43 UTC)
+- `pytest -q`: 399 passed; `pytest --cov`: 97% line+branch over resilab + mock_server (Tier 3)
+- Fresh-clone check (git clone of the local repo into a temp dir, new Python 3.12 venv, `pip install -e ".[dev]"`, `ruff check .`, `ruff format --check .`, `pytest -q`): VERIFIED, 399 passed (2026-12-08). Not yet verified from a GitHub clone: nothing has been pushed.
+- `pytest --cov`: 97% line+branch coverage of src/resilab (Tier 1)
+
+LAST VERIFIED WORKING STATE: see `git log -1` on this commit (Tier 3 complete, 2026-12-08)
+
+CONCEPTS TO REVIEW:
+- Full jitter vs equal jitter vs no jitter; why synchronized retries cause load spikes.
+- Idempotency keys and at-least-once delivery.
+- Deadlines vs attempt counts; deadline propagation.
+- Token bucket refill math; asyncio.Lock fairness (FIFO).
+- Retry-After semantics (RFC 9110 section 10.2.3).
