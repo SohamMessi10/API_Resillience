@@ -16,6 +16,7 @@ from resilab import (
     ResilientClient,
     RetriesExhausted,
     RetryPolicy,
+    TokenBucket,
     attempt_history,
 )
 from resilab.events import AttemptEvent
@@ -452,3 +453,42 @@ async def test_retry_after_on_non_retryable_status_is_ignored() -> None:
     assert response.status_code == 400
     assert script.calls == 1
     assert clock.sleeps == []
+
+
+# Rate limiter hookup.
+async def test_every_attempt_including_retries_takes_a_token() -> None:
+    clock = FakeClock()
+    bucket = TokenBucket(rate=1, capacity=2, clock=clock)
+    client, script, _ = make_client([503, 503, 200], clock=clock, jitter="none", base_delay=0.0)
+    client.rate_limiter = bucket
+    async with client:
+        response = await client.get("/thing")
+    assert response.status_code == 200
+    assert script.calls == 3
+    # Two tokens were in the bucket; the third attempt waited a full second.
+    assert clock.sleeps == pytest.approx([0.0, 0.0, 1.0])
+
+
+async def test_rate_limit_wait_beyond_deadline_raises_without_sleeping() -> None:
+    clock = FakeClock()
+    bucket = TokenBucket(rate=0.1, capacity=1, clock=clock)
+    await bucket.acquire()  # empty it: next token in 10 s
+    client, script, _ = make_client([200], clock=clock)
+    client.rate_limiter = bucket
+    async with client:
+        with pytest.raises(DeadlineExceeded, match="rate-limit"):
+            await client.get("/thing", deadline=2.0)
+    assert script.calls == 0
+    assert clock.sleeps == []
+
+
+async def test_rate_limit_wait_counts_against_deadline() -> None:
+    clock = FakeClock()
+    bucket = TokenBucket(rate=2, capacity=1, clock=clock)
+    await bucket.acquire()
+    client, script, _ = make_client([200], clock=clock)
+    client.rate_limiter = bucket
+    async with client:
+        await client.get("/thing", deadline=2.0)
+    assert clock.sleeps == [0.5]
+    assert script.requests[0].extensions["timeout"]["read"] == pytest.approx(1.5)

@@ -13,6 +13,7 @@ from resilab.clock import Clock, RealClock
 from resilab.errors import DeadlineExceeded, RetriesExhausted
 from resilab.events import AttemptEvent, Decision, EventCallback
 from resilab.policy import RetryPolicy
+from resilab.ratelimit import TokenBucket
 from resilab.retry_after import parse_retry_after
 
 logger = logging.getLogger("resilab")
@@ -43,6 +44,9 @@ class ResilientClient:
     * overall deadline spent, or the next delay would not fit in it:
       :class:`DeadlineExceeded`, raised before sleeping.
 
+    With a ``rate_limiter``, a token is taken before every attempt, retries
+    included. The wait counts against the deadline.
+
     Every returned response carries its attempt history; read it with
     :func:`attempt_history`.
     """
@@ -53,6 +57,7 @@ class ResilientClient:
         policy: RetryPolicy | None = None,
         attempt_timeout: float = 10.0,
         deadline: float | None = None,
+        rate_limiter: TokenBucket | None = None,
         clock: Clock | None = None,
         on_event: EventCallback | None = None,
         wall_time: Callable[[], float] = time.time,
@@ -68,6 +73,7 @@ class ResilientClient:
             raise ValueError("deadline must be > 0")
         self.attempt_timeout = attempt_timeout
         self.deadline = deadline
+        self.rate_limiter = rate_limiter
         self._clock: Clock = clock or RealClock()
         self._on_event = on_event
         self._wall_time = wall_time
@@ -153,6 +159,16 @@ class ResilientClient:
             left = remaining()
             if left is not None and left <= 0:
                 raise deadline_exceeded("no time left before attempt")
+            if self.rate_limiter is not None:
+                # Every attempt spends a token, retries included: a retry is
+                # real load on the server, so it must count against the budget.
+                try:
+                    await self.rate_limiter.acquire(max_wait=left)
+                except TimeoutError:
+                    raise deadline_exceeded("rate-limit wait exceeds remaining deadline") from None
+                left = remaining()
+                if left is not None and left <= 0:
+                    raise deadline_exceeded("no time left after rate-limit wait")
             timeout = self.attempt_timeout if left is None else min(self.attempt_timeout, left)
 
             started = clock.now()
