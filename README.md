@@ -285,7 +285,7 @@ Caveats: client and server run on one machine over localhost, so there is no net
 - **Integration**: the real FastAPI app runs in-process through `httpx.ASGITransport`, with client and server sharing one `FakeClock`, so server rate limiting and outages also run on fake time.
 - One unit test uses real time (~50 ms) to prove the deadline cuts a hung attempt.
 
-Current suite: **484 tests, all passing in about 2 s** (`pytest -q`, Python 3.12.3; CI also runs 3.11). `pytest --cov` reports 99% line+branch coverage of `resilab` and `mock_server` combined, measured on 2026-12-08. No coverage threshold is enforced.
+Current suite: **502 tests, all passing in about 2 s** (`pytest -q`, Python 3.12.3; CI also runs 3.11). `pytest --cov` reports 99% line+branch coverage of `resilab` and `mock_server` combined, measured on 2026-12-08. No coverage threshold is enforced.
 
 ## Limitations
 
