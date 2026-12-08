@@ -239,3 +239,27 @@ async def test_per_host_breaker_uses_base_url_host() -> None:
     async with client:
         await client.get("/x")
     assert registry.hosts() == ["test"]
+
+
+async def test_failure_rate_breaker_opens_on_an_intermittently_failing_server() -> None:
+    # Two 503s, then a 200, over and over: never three failures in a row, so a
+    # consecutive-count breaker with threshold 3 would stay closed for ever.
+    client, script, clock = make_client([503, 503, 200] * 10, max_attempts=1)
+    breaker = CircuitBreaker(
+        failure_threshold=3,
+        clock=clock,
+        failure_rate_threshold=0.5,
+        minimum_calls=10,
+        window=60.0,
+    )
+    client.circuit_breaker = breaker
+    statuses = []
+    async with client:
+        for _ in range(10):
+            statuses.append((await client.get("/x")).status_code)
+            await clock.sleep(0.1)
+        assert statuses == [503, 503, 200] * 3 + [503]
+        assert state(breaker) == "open"  # 7 of 10 failed
+        with pytest.raises(CircuitOpen):
+            await client.get("/x")
+    assert script.calls == 10  # the refused call never reached the server
