@@ -59,3 +59,42 @@ async def test_reset_clears_stats(http: httpx.AsyncClient) -> None:
     await http.get("/ok")
     assert (await http.post("/admin/reset")).status_code == 200
     assert (await http.get("/admin/stats")).json()["total"] == 0
+
+
+async def test_flaky_is_reproducible_per_seed() -> None:
+    async def run() -> list[int]:
+        app = create_app(seed=1, clock=FakeClock())
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://m") as c:
+            return [
+                (await c.get("/flaky", params={"fail_rate": 0.5, "seed": 99})).status_code
+                for _ in range(40)
+            ]
+
+    first, second = await run(), await run()
+    assert first == second
+    assert set(first) == {200, 503}
+
+
+@pytest.mark.parametrize(("rate", "expected"), [(0.0, {200}), (1.0, {503})])
+async def test_flaky_extremes(http: httpx.AsyncClient, rate: float, expected: set[int]) -> None:
+    codes = {(await http.get("/flaky", params={"fail_rate": rate})).status_code for _ in range(20)}
+    assert codes == expected
+
+
+async def test_flaky_rejects_bad_rate(http: httpx.AsyncClient) -> None:
+    assert (await http.get("/flaky", params={"fail_rate": 2})).status_code == 400
+
+
+async def test_fail_then_ok_counts_per_key(http: httpx.AsyncClient) -> None:
+    codes = [(await http.get("/fail-then-ok?n=2&key=a")).status_code for _ in range(4)]
+    assert codes == [503, 503, 200, 200]
+    assert (await http.get("/fail-then-ok?n=2&key=b")).status_code == 503
+    assert (await http.get("/fail-then-ok?n=1&key=c&status=502")).status_code == 502
+
+
+async def test_reset_restarts_fail_counters(http: httpx.AsyncClient) -> None:
+    assert (await http.get("/fail-then-ok?n=1&key=r")).status_code == 503
+    assert (await http.get("/fail-then-ok?n=1&key=r")).status_code == 200
+    await http.post("/admin/reset")
+    assert (await http.get("/fail-then-ok?n=1&key=r")).status_code == 503

@@ -11,6 +11,7 @@ Run it for real with::
 
 from __future__ import annotations
 
+import random
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
@@ -37,6 +38,9 @@ class ServerState:
         self.started_at = self.clock.now()
         self.by_status: Counter[int] = Counter()
         self.timeline: list[tuple[float, int]] = []
+        self.rng = random.Random(self.seed)
+        self.flaky_rngs: dict[int, random.Random] = {}
+        self.fail_counts: Counter[str] = Counter()
 
     def record(self, status: int) -> None:
         self.by_status[status] += 1
@@ -82,6 +86,29 @@ def create_app(
     async def slow(delay: float = 0.2) -> dict[str, float]:
         await state.clock.sleep(delay)
         return {"slept": delay}
+
+    @app.get("/flaky")
+    async def flaky(fail_rate: float = 0.5, seed: int | None = None) -> Response:
+        """503 with probability ``fail_rate``.
+
+        Without ``seed`` the server's own seeded RNG is used; with one, each
+        seed gets its own reproducible stream.
+        """
+        if not 0.0 <= fail_rate <= 1.0:
+            return JSONResponse({"error": "fail_rate must be in [0, 1]"}, status_code=400)
+        rng = state.rng if seed is None else state.flaky_rngs.setdefault(seed, random.Random(seed))
+        if rng.random() < fail_rate:
+            return JSONResponse({"error": "flaky failure"}, status_code=503)
+        return JSONResponse({"status": "ok"})
+
+    @app.get("/fail-then-ok")
+    async def fail_then_ok(n: int = 2, key: str = "default", status: int = 503) -> Response:
+        """Fail the first ``n`` calls for ``key`` with ``status``, then succeed."""
+        state.fail_counts[key] += 1
+        call = state.fail_counts[key]
+        if call <= n:
+            return JSONResponse({"call": call, "error": "not yet"}, status_code=status)
+        return JSONResponse({"call": call, "status": "ok"})
 
     @app.get("/admin/stats")
     async def stats() -> dict[str, Any]:
