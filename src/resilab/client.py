@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from resilab.breaker import CircuitBreaker
+from resilab.budget import RetryBudget
 from resilab.clock import Clock, RealClock
 from resilab.errors import CircuitOpen, DeadlineExceeded, RetriesExhausted
 from resilab.events import AttemptEvent, Decision, EventCallback
@@ -62,6 +63,9 @@ class ResilientClient:
     With a ``circuit_breaker``, an open circuit raises :class:`CircuitOpen`
     before any request is sent, including between retries of one call.
 
+    With a ``retry_budget``, a retry that would exceed the budget is not made:
+    the call ends as if it had run out of attempts.
+
     With a ``rate_limiter``, a token is taken before every attempt, retries
     included. The wait counts against the deadline.
 
@@ -77,6 +81,7 @@ class ResilientClient:
         deadline: float | None = None,
         rate_limiter: TokenBucket | None = None,
         circuit_breaker: CircuitBreaker | None = None,
+        retry_budget: RetryBudget | None = None,
         clock: Clock | None = None,
         on_event: EventCallback | None = None,
         wall_time: Callable[[], float] = time.time,
@@ -94,6 +99,7 @@ class ResilientClient:
         self.deadline = deadline
         self.rate_limiter = rate_limiter
         self.circuit_breaker = circuit_breaker
+        self.retry_budget = retry_budget
         self._clock: Clock = clock or RealClock()
         self._on_event = on_event
         self._wall_time = wall_time
@@ -173,6 +179,9 @@ class ResilientClient:
                 last_response=last_response,
                 last_exception=last_exc,
             )
+
+        if self.retry_budget is not None:
+            self.retry_budget.record_call()
 
         for attempt in range(1, policy.max_attempts + 1):
             left = remaining()
@@ -269,6 +278,19 @@ class ResilientClient:
                 why = f"{reason}; delay {delay:.3f}s does not fit in remaining {max(left, 0):.3f}s"
                 record(attempt, elapsed, "give_up", why, status=status, exc=last_exc)
                 raise deadline_exceeded(why) from last_exc
+            if self.retry_budget is not None and not self.retry_budget.try_spend():
+                # Checked last, so a retry refused for another reason (deadline,
+                # breaker) never spends budget.
+                why = f"{reason}; retry budget exhausted"
+                record(attempt, elapsed, "give_up", why, status=status, exc=last_exc)
+                if last_response is not None:
+                    return self._finish(last_response, history)
+                raise RetriesExhausted(
+                    f"{method} {url_text} failed after {attempt} attempt(s): "
+                    "retry budget exhausted",
+                    history,
+                    last_exception=last_exc,
+                ) from last_exc
             record(attempt, elapsed, "retry", reason, status=status, exc=last_exc, delay=delay)
             await clock.sleep(delay)
 

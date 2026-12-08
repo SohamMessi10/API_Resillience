@@ -16,6 +16,7 @@ from resilab import (
     FakeClock,
     ResilientClient,
     RetriesExhausted,
+    RetryBudget,
     RetryPolicy,
     TokenBucket,
     attempt_history,
@@ -532,3 +533,35 @@ async def test_timeout_error_raised_by_the_request_is_not_mistaken_for_the_deadl
         with pytest.raises(TimeoutError) as info:
             await client.get("http://test/", deadline=30)
     assert not isinstance(info.value, DeadlineExceeded)
+
+
+# Retry budget.
+async def test_retry_budget_caps_retries_across_calls() -> None:
+    client, script, clock = make_client([503], max_attempts=4)
+    client.retry_budget = RetryBudget(ratio=0.5, min_retries=0, clock=clock)
+    async with client:
+        responses = [await client.get("/x") for _ in range(4)]
+    # 4 calls -> at most 2 retries in the window; without a budget: 4 x 3 = 12.
+    assert script.calls == 4 + 2
+    assert all(r.status_code == 503 for r in responses)
+    last = attempt_history(responses[-1])
+    assert last[-1].reason == "status 503; retry budget exhausted"
+
+
+async def test_retry_budget_exhausted_on_exception_raises_retries_exhausted() -> None:
+    client, script, clock = make_client([httpx.ConnectError("down")], max_attempts=4)
+    client.retry_budget = RetryBudget(ratio=0.0, min_retries=1, clock=clock)
+    async with client:
+        with pytest.raises(RetriesExhausted, match="retry budget exhausted"):
+            await client.get("/x")
+    assert script.calls == 2
+
+
+async def test_retry_refused_by_deadline_does_not_spend_budget() -> None:
+    client, _, clock = make_client([503], jitter="none", base_delay=1.0)
+    budget = RetryBudget(ratio=0.0, min_retries=1, clock=clock)
+    client.retry_budget = budget
+    async with client:
+        with pytest.raises(DeadlineExceeded):
+            await client.get("/x", deadline=0.5)
+    assert budget.retries_in_window == 0
