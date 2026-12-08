@@ -67,3 +67,24 @@ async def test_flaky_endpoint_mostly_recovers(client: ResilientClient) -> None:
     ]
     # 5 attempts at 50% failure: a call fails only if all 5 fail (~3%).
     assert results.count(200) >= 45
+
+
+# 16.
+async def test_client_honors_server_retry_after_on_limited(clock: FakeClock) -> None:
+    app = create_app(clock=clock, limited_rate=0.25, limited_capacity=1)
+    async with ResilientClient(
+        policy=RetryPolicy(rng=random.Random(0)),
+        clock=clock,
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://mock",
+    ) as client:
+        first = await client.get("/limited")
+        second = await client.get("/limited")
+    assert first.status_code == 200
+    assert second.status_code == 200
+    history = attempt_history(second)
+    assert [e.status for e in history] == [429, 200]
+    assert "Retry-After 4s" in history[0].reason
+    # The client waited what the server asked (4 s at 0.25 tokens/s), not its
+    # own sub-second backoff.
+    assert clock.sleeps == [4.0]

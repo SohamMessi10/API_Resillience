@@ -98,3 +98,15 @@ async def test_reset_restarts_fail_counters(http: httpx.AsyncClient) -> None:
     assert (await http.get("/fail-then-ok?n=1&key=r")).status_code == 200
     await http.post("/admin/reset")
     assert (await http.get("/fail-then-ok?n=1&key=r")).status_code == 503
+
+
+async def test_limited_returns_429_with_retry_after_when_empty(clock: FakeClock) -> None:
+    app = create_app(clock=clock, limited_rate=0.5, limited_capacity=2)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://m") as c:
+        assert (await c.get("/limited")).status_code == 200
+        assert (await c.get("/limited")).status_code == 200
+        r = await c.get("/limited")
+        assert r.status_code == 429
+        assert r.headers["Retry-After"] == "2"  # one token at 0.5/s takes 2 s
+        clock.advance(2)
+        assert (await c.get("/limited")).status_code == 200

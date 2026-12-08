@@ -11,6 +11,7 @@ Run it for real with::
 
 from __future__ import annotations
 
+import math
 import random
 import time
 from collections import Counter
@@ -21,6 +22,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from resilab.clock import Clock, RealClock
+from resilab.ratelimit import TokenBucket
 
 ADMIN_PREFIX = "/admin"
 
@@ -28,8 +30,17 @@ ADMIN_PREFIX = "/admin"
 class ServerState:
     """Everything the scenarios remember between requests."""
 
-    def __init__(self, seed: int, clock: Clock, wall_time: Callable[[], float]) -> None:
+    def __init__(
+        self,
+        seed: int,
+        clock: Clock,
+        wall_time: Callable[[], float],
+        limited_rate: float,
+        limited_capacity: float,
+    ) -> None:
         self.seed = seed
+        self.limited_rate = limited_rate
+        self.limited_capacity = limited_capacity
         self.clock = clock
         self.wall_time = wall_time
         self.reset()
@@ -41,6 +52,7 @@ class ServerState:
         self.rng = random.Random(self.seed)
         self.flaky_rngs: dict[int, random.Random] = {}
         self.fail_counts: Counter[str] = Counter()
+        self.limiter = TokenBucket(self.limited_rate, self.limited_capacity, clock=self.clock)
 
     def record(self, status: int) -> None:
         self.by_status[status] += 1
@@ -57,9 +69,11 @@ def create_app(
     seed: int = 0,
     clock: Clock | None = None,
     wall_time: Callable[[], float] = time.time,
+    limited_rate: float = 5.0,
+    limited_capacity: float = 5.0,
 ) -> FastAPI:
     app = FastAPI(title="resilab mock server")
-    state = ServerState(seed, clock or RealClock(), wall_time)
+    state = ServerState(seed, clock or RealClock(), wall_time, limited_rate, limited_capacity)
     app.state.server = state
 
     @app.middleware("http")
@@ -109,6 +123,18 @@ def create_app(
         if call <= n:
             return JSONResponse({"call": call, "error": "not yet"}, status_code=status)
         return JSONResponse({"call": call, "status": "ok"})
+
+    @app.get("/limited")
+    async def limited() -> Response:
+        """Server-side token bucket: 429 with an integer ``Retry-After`` when empty."""
+        if state.limiter.try_acquire():
+            return JSONResponse({"status": "ok"})
+        retry_after = max(1, math.ceil(state.limiter.wait_time()))
+        return JSONResponse(
+            {"error": "rate limited"},
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+        )
 
     @app.get("/admin/stats")
     async def stats() -> dict[str, Any]:
