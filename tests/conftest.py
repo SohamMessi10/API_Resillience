@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+import time
 from collections.abc import Callable, Iterable
 
 import httpx
@@ -47,6 +48,7 @@ def make_client(
     seed: int = 0,
     clock: FakeClock | None = None,
     events: list[AttemptEvent] | None = None,
+    wall_time: Callable[[], float] = time.time,
     **policy_kwargs: object,
 ) -> tuple[ResilientClient, Script, FakeClock]:
     clock = clock or FakeClock()
@@ -56,6 +58,7 @@ def make_client(
         policy=policy,
         clock=clock,
         on_event=events.append if events is not None else None,
+        wall_time=wall_time,
         transport=httpx.MockTransport(script),
         base_url="http://test",
     )

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -11,6 +13,7 @@ from resilab.clock import Clock, RealClock
 from resilab.errors import DeadlineExceeded, RetriesExhausted
 from resilab.events import AttemptEvent, Decision, EventCallback
 from resilab.policy import RetryPolicy
+from resilab.retry_after import parse_retry_after
 
 logger = logging.getLogger("resilab")
 
@@ -52,6 +55,7 @@ class ResilientClient:
         deadline: float | None = None,
         clock: Clock | None = None,
         on_event: EventCallback | None = None,
+        wall_time: Callable[[], float] = time.time,
         client: httpx.AsyncClient | None = None,
         **client_kwargs: Any,
     ) -> None:
@@ -66,6 +70,7 @@ class ResilientClient:
         self.deadline = deadline
         self._clock: Clock = clock or RealClock()
         self._on_event = on_event
+        self._wall_time = wall_time
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(**client_kwargs)
 
@@ -195,8 +200,7 @@ class ResilientClient:
                 if stop:
                     record(attempt, elapsed, "give_up", stop, status=status)
                     return self._finish(response, history)
-                delay = policy.backoff(attempt)
-                reason = f"status {status}"
+                delay, reason = self._delay_for_response(attempt, response)
 
             left = remaining()
             if left is not None and delay >= left:
@@ -217,6 +221,29 @@ class ResilientClient:
         if attempt >= self.policy.max_attempts:
             return "max_attempts reached"
         return None
+
+    def _delay_for_response(self, attempt: int, response: httpx.Response) -> tuple[float, str]:
+        """Backoff for a retryable response, raised to honor ``Retry-After``.
+
+        delay = max(backoff, min(retry_after, max_retry_after)). An invalid
+        header is ignored and noted in the reason.
+        """
+        policy = self.policy
+        delay = policy.backoff(attempt)
+        reason = f"status {response.status_code}"
+        raw = response.headers.get("Retry-After")
+        if raw is None or not policy.respect_retry_after:
+            return delay, reason
+        retry_after = parse_retry_after(raw, self._wall_time)
+        if retry_after is None:
+            return delay, f"{reason}; ignored invalid Retry-After {raw!r}"
+        clamped = min(retry_after, policy.max_retry_after)
+        note = f"Retry-After {retry_after:g}s"
+        if clamped < retry_after:
+            note += f" clamped to {clamped:g}s"
+        if clamped > delay:
+            return clamped, f"{reason}; {note}"
+        return delay, f"{reason}; {note} below backoff"
 
     @staticmethod
     def _finish(response: httpx.Response, history: list[AttemptEvent]) -> httpx.Response:

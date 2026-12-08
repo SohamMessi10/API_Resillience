@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import random
 import time
+from email.utils import formatdate
 
 import httpx
 import pytest
@@ -369,3 +370,85 @@ async def test_real_clock_deadline_cuts_a_hung_attempt() -> None:
             await client.get("http://test/", deadline=0.05)
     assert time.perf_counter() - started < 1.0
     assert info.value.history[-1].reason == "deadline reached mid-attempt"
+
+
+# 4/5. Retry-After.
+def retry_after(status: int, value: str) -> httpx.Response:
+    return httpx.Response(status, headers={"Retry-After": value})
+
+
+async def test_retry_after_seconds_is_honored() -> None:
+    client, script, clock = make_client([retry_after(429, "2"), 200])
+    async with client:
+        response = await client.get("/thing")
+    assert response.status_code == 200
+    assert script.calls == 2
+    assert clock.sleeps == [2.0]
+    assert "Retry-After 2s" in attempt_history(response)[0].reason
+
+
+async def test_retry_after_http_date_is_honored() -> None:
+    now = 1_700_000_000.0
+    clock = FakeClock()
+    script_steps = [retry_after(503, formatdate(now + 3, usegmt=True)), 200]
+    client, _, _ = make_client(script_steps, clock=clock, wall_time=lambda: now)
+    async with client:
+        response = await client.get("/thing")
+    assert response.status_code == 200
+    assert clock.sleeps == pytest.approx([3.0])
+
+
+async def test_retry_after_never_shortens_backoff() -> None:
+    client, _, clock = make_client([retry_after(503, "0"), 200], jitter="none", base_delay=0.4)
+    async with client:
+        response = await client.get("/thing")
+    assert clock.sleeps == [0.4]
+    assert "below backoff" in attempt_history(response)[0].reason
+
+
+async def test_garbage_retry_after_is_ignored_and_noted() -> None:
+    client, _, clock = make_client([retry_after(429, "soon-ish"), 200], jitter="none")
+    async with client:
+        response = await client.get("/thing")
+    assert response.status_code == 200
+    assert clock.sleeps == [0.1]
+    assert "ignored invalid Retry-After 'soon-ish'" in attempt_history(response)[0].reason
+
+
+async def test_retry_after_is_clamped_to_max() -> None:
+    client, _, clock = make_client([retry_after(503, "600"), 200], max_retry_after=7.0)
+    async with client:
+        response = await client.get("/thing")
+    assert clock.sleeps == [7.0]
+    assert "clamped to 7s" in attempt_history(response)[0].reason
+
+
+async def test_retry_after_can_be_disabled() -> None:
+    client, _, clock = make_client(
+        [retry_after(503, "20"), 200], jitter="none", respect_retry_after=False
+    )
+    async with client:
+        await client.get("/thing")
+    assert clock.sleeps == [0.1]
+
+
+async def test_retry_after_beyond_deadline_fails_fast_without_sleeping() -> None:
+    events: list[AttemptEvent] = []
+    client, script, clock = make_client([retry_after(503, "10"), 200], events=events)
+    async with client:
+        with pytest.raises(DeadlineExceeded) as info:
+            await client.get("/thing", deadline=5.0)
+    assert script.calls == 1
+    assert clock.sleeps == []
+    assert clock.now() == 0.0
+    assert info.value.last_response.status_code == 503
+    assert "Retry-After 10s" in events[-1].reason
+
+
+async def test_retry_after_on_non_retryable_status_is_ignored() -> None:
+    client, script, clock = make_client([retry_after(400, "1"), 200])
+    async with client:
+        response = await client.get("/thing")
+    assert response.status_code == 400
+    assert script.calls == 1
+    assert clock.sleeps == []
