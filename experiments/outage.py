@@ -579,19 +579,10 @@ def plot(meta: dict[str, Any], runs: dict[str, list[dict[str, Any]]], path: Path
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    # Reference palette (dataviz skill), categorical slots 1-8 in fixed order.
-    colors = [
-        "#257de0",
-        "#f47230",
-        "#00b894",
-        "#f2a600",
-        "#ee7fac",
-        "#008a17",
-        "#6a4ce2",
-        "#ec4647",
-    ]
-    if len(runs) > len(colors):
-        raise ValueError(f"plot supports at most {len(colors)} configs, got {len(runs)}")
+    # Small multiples: every panel is titled with its config, so colour carries
+    # no identity. One series colour (reference palette slot 1) for all panels
+    # keeps them comparable and removes any cap on the number of configs.
+    color = "#257de0"
     text, text2, grid, shade = "#191919", "#666666", "#e5e5e5", "#efefef"
 
     names = list(runs)
@@ -605,7 +596,7 @@ def plot(meta: dict[str, Any], runs: dict[str, list[dict[str, Any]]], path: Path
     )
     axes = axes[:, 0]
     ymax = max(b["total"] for rs in runs.values() for b in rs[0]["timeline"]) * 4 * 1.1
-    for ax, name, color in zip(axes, names, colors[: len(names)], strict=True):
+    for ax, name in zip(axes, names, strict=True):
         timeline = runs[name][0]["timeline"]
         xs = [b["t"] for b in timeline]
         ys = [b["total"] * (1000 / BUCKET_MS) for b in timeline]
