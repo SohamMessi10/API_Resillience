@@ -13,10 +13,12 @@ from mock_server import create_app
 from resilab import (
     CircuitBreaker,
     CircuitOpen,
+    DeadlineExceeded,
     FakeClock,
     ResilientClient,
     RetriesExhausted,
     RetryPolicy,
+    TokenBucket,
     attempt_history,
 )
 
@@ -174,3 +176,22 @@ async def test_breaker_against_mock_server_outage() -> None:
     assert refused >= 1
     # Without a breaker every call would send up to 4 requests during the outage.
     assert stats["by_status"]["503"] <= 3 + 3  # tripping attempts + one probe per 2 s window
+
+
+async def test_rate_limit_refusal_releases_the_half_open_probe() -> None:
+    # If the limiter refuses (deadline too short), the probe was never sent:
+    # the slot must be freed, or the breaker would stay half-open forever.
+    client, script, clock, breaker = with_breaker([503, 200], threshold=1, max_attempts=1)
+    bucket = TokenBucket(rate=0.1, capacity=1, clock=clock)
+    async with client:
+        await client.get("/x")  # trips the breaker; uses no token (no limiter yet)
+        clock.advance(5.0)
+        await bucket.acquire()  # empty the bucket: next token in 10 s
+        client.rate_limiter = bucket
+        with pytest.raises(DeadlineExceeded, match="rate-limit"):
+            await client.get("/x", deadline=1.0)
+        assert state(breaker) == "half_open"
+        client.rate_limiter = None
+        assert (await client.get("/x")).status_code == 200
+    assert script.calls == 2
+    assert state(breaker) == "closed"
