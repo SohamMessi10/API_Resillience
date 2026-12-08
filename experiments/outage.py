@@ -457,7 +457,8 @@ def write_markdown(meta: dict[str, Any], summary: dict[str, Any], path: Path) ->
         lines.append(f"| {label} | " + " | ".join(fmt(key, summary[n][key]) for n in names) + " |")
     lines += ["", "## Configs", ""]
     for cfg in CONFIGS:
-        lines.append(f"- **{cfg.name}**: {cfg.description}")
+        if cfg.name in summary:
+            lines.append(f"- **{cfg.name}**: {cfg.description}")
     lines += [
         "",
         "## Caveats",

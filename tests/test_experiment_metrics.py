@@ -1,5 +1,6 @@
 """Pure metric helpers of the outage experiment (no server, no network)."""
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -12,6 +13,7 @@ from experiments.outage import (
     outage_line,
     percentile,
     recovery_time,
+    write_markdown,
 )
 
 
@@ -70,3 +72,23 @@ def test_outage_line_names_the_mode() -> None:
     assert outage_line({"outage_mode": "slow", "slow_delay_s": 1.5}) == (
         "- Outage mode: slow (each request held 1.5 s, then 503)"
     )
+
+
+def test_markdown_lists_only_the_configs_that_ran(tmp_path: Path) -> None:
+    keys = [key for key, _ in METRIC_ROWS]
+    summary = {"naive": aggregate([dict.fromkeys(keys, 1.0)])}
+    meta: dict[str, Any] = {
+        "command": "python -m experiments.outage --only naive",
+        "date_utc": "2026-01-01 00:00",
+        "machine": {"platform": "p", "cpu": "c", "logical_cpus": 1, "python": "3"},
+        "clients": 1,
+        "duration_s": 1.0,
+        "outage_s": [0.2, 0.4],
+        "seed": 0,
+        "repeats": 1,
+    }
+    path = tmp_path / "results.md"
+    write_markdown(meta, summary, path)
+    text = path.read_text()
+    assert "- **naive**:" in text
+    assert "resilient" not in text
