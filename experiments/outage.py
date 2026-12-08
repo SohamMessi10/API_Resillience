@@ -626,6 +626,7 @@ def plot(meta: dict[str, Any], runs: dict[str, list[dict[str, Any]]], path: Path
         sharex=True,
         sharey=True,
         squeeze=False,
+        layout="constrained",  # unlike tight_layout, makes room for the suptitle
     )
     axes = axes[:, 0]
     ymax = max(b["total"] for rs in runs.values() for b in rs[0]["timeline"]) * 4 * 1.1
@@ -646,26 +647,16 @@ def plot(meta: dict[str, Any], runs: dict[str, list[dict[str, Any]]], path: Path
         ax.set_title(
             f"{name}  ·  amplification {amp:.2f}x", loc="left", color=text, fontsize=10, pad=4
         )
-    axes[0].text(
-        sum(meta["outage_s"]) / 2,
-        ymax * 0.97,
-        "outage",
-        ha="center",
-        va="top",
-        color=text2,
-        fontsize=9,
-    )
     axes[-1].set_xlabel("seconds since start of run", color=text2, fontsize=9)
     fig.supylabel("server requests / s (250 ms buckets)", color=text2, fontsize=9)
     fig.suptitle(
         f"Server load during a {meta['outage_s'][1] - meta['outage_s'][0]:g} s outage, "
-        f"{meta['clients']} clients (repeat 1 of {meta['repeats']})",
+        f"{meta['clients']} clients (repeat 1 of {meta['repeats']}; shaded: outage)",
         color=text,
         fontsize=12,
         x=0.02,
         ha="left",
     )
-    fig.tight_layout()
     fig.savefig(path, dpi=150, facecolor="white")
     plt.close(fig)
 
