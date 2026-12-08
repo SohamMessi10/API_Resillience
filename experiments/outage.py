@@ -1,0 +1,538 @@
+"""Outage experiment: how much load do different retry strategies put on a failing server?
+
+Run from the repository root:
+
+    python -m experiments.outage                 # defaults: C=50, T=20 s, outage 5-10 s
+    python -m experiments.outage --repeats 3     # what the committed results used
+
+It starts the mock server with uvicorn in a subprocess on 127.0.0.1 (real
+sockets, not the in-process ASGI transport), then for each client config:
+resets the server, schedules an outage window on the server's clock, runs C
+concurrent clients making GET /ok calls in a loop for T seconds, and reads the
+server's own request counts and 250 ms timeline.
+
+Writes experiments/results/{results.json,results.md,chart.png}; raw per-call
+records go to experiments/results/raw/ (git-ignored).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import datetime as dt
+import json
+import os
+import platform
+import random
+import socket
+import statistics
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from resilab import ResilabError, ResilientClient, RetryPolicy, TokenBucket, attempt_history
+
+RESULTS_DIR = Path(__file__).parent / "results"
+BUCKET_MS = 250
+
+
+@dataclass(frozen=True)
+class ClientConfig:
+    name: str
+    description: str
+    policy: Callable[[random.Random], RetryPolicy]
+    attempt_timeout: float
+    deadline: float | None
+    bucket: tuple[float, float] | None  # (rate per second, capacity) per client
+
+
+CONFIGS: list[ClientConfig] = [
+    ClientConfig(
+        name="naive",
+        description="fixed 10 ms delay, no jitter, up to 20 attempts, no deadline",
+        policy=lambda rng: RetryPolicy(
+            max_attempts=20, base_delay=0.01, multiplier=1.0, jitter="none", rng=rng
+        ),
+        attempt_timeout=10.0,
+        deadline=None,
+        bucket=None,
+    ),
+    ClientConfig(
+        name="backoff-no-jitter",
+        description="exponential 0.1 s x2 (cap 5 s), no jitter, 6 attempts, no deadline",
+        policy=lambda rng: RetryPolicy(max_attempts=6, base_delay=0.1, jitter="none", rng=rng),
+        attempt_timeout=10.0,
+        deadline=None,
+        bucket=None,
+    ),
+    ClientConfig(
+        name="backoff-full-jitter",
+        description="exponential 0.1 s x2 (cap 5 s), full jitter, 6 attempts, no deadline",
+        policy=lambda rng: RetryPolicy(max_attempts=6, base_delay=0.1, jitter="full", rng=rng),
+        attempt_timeout=10.0,
+        deadline=None,
+        bucket=None,
+    ),
+    ClientConfig(
+        name="resilient",
+        description=(
+            "exponential 0.1 s x2 (cap 5 s), full jitter, 6 attempts, "
+            "2 s deadline, 15 req/s token bucket (burst 5) per client"
+        ),
+        policy=lambda rng: RetryPolicy(max_attempts=6, base_delay=0.1, jitter="full", rng=rng),
+        attempt_timeout=2.0,
+        deadline=2.0,
+        bucket=(15.0, 5.0),
+    ),
+]
+
+
+@dataclass(frozen=True)
+class CallRecord:
+    start: float  # seconds since the run's t0
+    end: float
+    ok: bool
+    attempts: int
+    outcome: str  # "200", "503", "DeadlineExceeded", ...
+
+
+# --------------------------------------------------------------------------- server
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@contextlib.contextmanager
+def run_server(port: int):
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "mock_server.app:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--log-level",
+            "warning",
+            "--no-access-log",
+        ],
+        cwd=Path(__file__).resolve().parent.parent,
+    )
+    try:
+        url = f"http://127.0.0.1:{port}"
+        for _ in range(100):
+            try:
+                if httpx.get(f"{url}/ok", timeout=0.5).status_code == 200:
+                    break
+            except httpx.HTTPError:
+                time.sleep(0.1)
+        else:
+            raise RuntimeError("mock server did not start")
+        yield url
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+# --------------------------------------------------------------------------- workload
+
+
+async def worker(
+    index: int,
+    cfg: ClientConfig,
+    base_url: str,
+    clock_start: list[float],
+    built: asyncio.Barrier,
+    go: asyncio.Event,
+    duration: float,
+    seed: int,
+    records: list[CallRecord],
+) -> None:
+    rng = random.Random(seed * 100_003 + index)
+    policy = cfg.policy(random.Random(rng.random()))
+    limiter = TokenBucket(*cfg.bucket) if cfg.bucket else None
+    async with ResilientClient(
+        base_url=base_url,
+        policy=policy,
+        attempt_timeout=cfg.attempt_timeout,
+        deadline=cfg.deadline,
+        rate_limiter=limiter,
+    ) as client:
+        # Building an httpx client is not free (SSL context); do it before the
+        # clock starts so setup cost does not show up as missing load.
+        await built.wait()
+        await go.wait()
+        t0 = clock_start[0]
+        await asyncio.sleep(rng.uniform(0, 0.1))  # clients do not start in lockstep
+        while time.monotonic() - t0 < duration:
+            start = time.monotonic()
+            try:
+                response = await client.get("/ok")
+                ok = response.status_code == 200
+                attempts = len(attempt_history(response))
+                outcome = str(response.status_code)
+            except ResilabError as exc:
+                ok, attempts, outcome = False, exc.attempts, type(exc).__name__
+            except httpx.HTTPError as exc:
+                ok, attempts, outcome = False, 1, type(exc).__name__
+            end = time.monotonic()
+            records.append(CallRecord(start - t0, end - t0, ok, attempts, outcome))
+            await asyncio.sleep(rng.uniform(0.08, 0.12))  # think time between calls
+
+
+async def run_config(
+    cfg: ClientConfig,
+    base_url: str,
+    clients: int,
+    duration: float,
+    outage: tuple[float, float],
+    seed: int,
+) -> dict[str, Any]:
+    async with httpx.AsyncClient(base_url=base_url) as admin:
+        records: list[CallRecord] = []
+        clock_start: list[float] = []
+        built, go = asyncio.Barrier(clients + 1), asyncio.Event()
+        tasks = [
+            asyncio.create_task(
+                worker(i, cfg, base_url, clock_start, built, go, duration, seed, records)
+            )
+            for i in range(clients)
+        ]
+        await built.wait()  # every worker has built its client
+        await admin.post("/admin/reset")
+        clock_start.append(time.monotonic())
+        await admin.post(
+            "/admin/outage",
+            json={"start_in_s": outage[0], "duration_s": outage[1] - outage[0]},
+        )
+        go.set()
+        await asyncio.gather(*tasks)
+        wall = time.monotonic() - clock_start[0]
+        stats = (await admin.get("/admin/stats")).json()
+        timeline = (await admin.get("/admin/timeline", params={"bucket_ms": BUCKET_MS})).json()
+    return summarize(cfg, records, stats, timeline["buckets"], outage, wall)
+
+
+# --------------------------------------------------------------------------- metrics
+
+
+def percentile(values: list[float], q: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    k = (len(ordered) - 1) * q
+    lo, hi = int(k), min(int(k) + 1, len(ordered) - 1)
+    return ordered[lo] + (ordered[hi] - ordered[lo]) * (k - lo)
+
+
+def recovery_time(records: list[CallRecord], outage: tuple[float, float]) -> float | None:
+    """Seconds after the outage ends until the success rate is back.
+
+    Calls are bucketed by end time (250 ms). Baseline = successes per bucket
+    before the outage. Recovery = first bucket after the outage end whose
+    successes reach 90% of baseline.
+    """
+    width = BUCKET_MS / 1000
+    pre = [r for r in records if 1.0 <= r.end < outage[0] and r.ok]
+    if not pre:
+        return None
+    baseline = len(pre) / ((outage[0] - 1.0) / width)
+    per_bucket: dict[int, int] = {}
+    for r in records:
+        if r.ok and r.end >= outage[1]:
+            per_bucket[int((r.end - outage[1]) // width)] = (
+                per_bucket.get(int((r.end - outage[1]) // width), 0) + 1
+            )
+    for i in sorted(per_bucket):
+        if per_bucket[i] >= 0.9 * baseline:
+            return round(i * width, 3)
+    return None
+
+
+def summarize(
+    cfg: ClientConfig,
+    records: list[CallRecord],
+    stats: dict[str, Any],
+    buckets: list[dict[str, Any]],
+    outage: tuple[float, float],
+    wall: float,
+) -> dict[str, Any]:
+    logical = len(records)
+    ok = sum(r.ok for r in records)
+    latencies = [r.end - r.start for r in records]
+    during = [r for r in records if outage[0] <= r.start < outage[1]]
+    outage_buckets = [b["total"] for b in buckets if outage[0] <= b["t"] < outage[1]]
+    first_success_after = min(
+        (r.end - outage[1] for r in records if r.ok and r.end >= outage[1]), default=None
+    )
+    outcomes: dict[str, int] = {}
+    for r in records:
+        if not r.ok:
+            outcomes[r.outcome] = outcomes.get(r.outcome, 0) + 1
+    return {
+        "config": cfg.name,
+        "description": cfg.description,
+        "wall_s": round(wall, 3),
+        "logical_calls": logical,
+        "successful_calls": ok,
+        "failed_calls": logical - ok,
+        "failure_outcomes": outcomes,
+        "server_requests": stats["total"],
+        "server_by_status": stats["by_status"],
+        "retry_amplification": round(stats["total"] / logical, 3) if logical else None,
+        "outage_server_requests": sum(outage_buckets),
+        "outage_peak_rps": max(outage_buckets, default=0) * (1000 // BUCKET_MS),
+        "calls_started_in_outage": len(during),
+        "latency_p50_s": _r(percentile(latencies, 0.50)),
+        "latency_p95_s": _r(percentile(latencies, 0.95)),
+        "latency_max_s": _r(max(latencies, default=None)),
+        "first_success_after_outage_s": _r(first_success_after),
+        "recovery_time_s": recovery_time(records, outage),
+        "timeline": [{"t": b["t"], "total": b["total"]} for b in buckets],
+        "_records": records,
+    }
+
+
+def _r(x: float | None) -> float | None:
+    return None if x is None else round(x, 4)
+
+
+# --------------------------------------------------------------------------- reporting
+
+
+def machine_info() -> dict[str, Any]:
+    cpu = platform.processor() or platform.machine()
+    with contextlib.suppress(OSError):
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("model name"):
+                cpu = line.split(":", 1)[1].strip()
+                break
+    if sys.platform == "darwin":
+        with contextlib.suppress(Exception):
+            cpu = subprocess.check_output(
+                ["sysctl", "-n", "machdep.cpu.brand_string"], text=True
+            ).strip()
+    return {
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "cpu": cpu,
+        "logical_cpus": os.cpu_count(),
+        "httpx": httpx.__version__,
+    }
+
+
+METRIC_ROWS = [
+    ("logical_calls", "logical calls"),
+    ("successful_calls", "successful calls"),
+    ("failed_calls", "failed calls"),
+    ("server_requests", "server requests received"),
+    ("retry_amplification", "retry amplification (server req / logical call)"),
+    ("outage_server_requests", "server requests during outage window"),
+    ("outage_peak_rps", "peak server req/s during outage (250 ms buckets)"),
+    ("latency_p50_s", "latency p50 (s)"),
+    ("latency_p95_s", "latency p95 (s)"),
+    ("first_success_after_outage_s", "first success after outage end (s)"),
+    ("recovery_time_s", "recovery time to 90% of baseline success rate (s)"),
+]
+
+
+def aggregate(runs: list[dict[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, _ in METRIC_ROWS:
+        values = [r[key] for r in runs if r[key] is not None]
+        out[key] = {
+            "mean": round(statistics.fmean(values), 4) if values else None,
+            "min": min(values) if values else None,
+            "max": max(values) if values else None,
+            "n": len(values),
+        }
+    return out
+
+
+def fmt(cell: dict[str, Any]) -> str:
+    if cell["mean"] is None:
+        return "n/a"
+    mean = cell["mean"]
+    text = f"{mean:,.0f}" if abs(mean) >= 100 else f"{mean:.2f}"
+    if cell["n"] > 1 and cell["min"] != cell["max"]:
+        lo, hi = cell["min"], cell["max"]
+        rng = f"{lo:,.0f}-{hi:,.0f}" if abs(mean) >= 100 else f"{lo:.2f}-{hi:.2f}"
+        text += f" ({rng})"
+    return text
+
+
+def write_markdown(meta: dict[str, Any], summary: dict[str, Any], path: Path) -> None:
+    names = list(summary)
+    lines = [
+        "# Outage experiment results",
+        "",
+        f"- Command: `{meta['command']}`",
+        f"- Date (UTC): {meta['date_utc']}",
+        f"- Machine: {meta['machine']['platform']}, {meta['machine']['cpu']}, "
+        f"{meta['machine']['logical_cpus']} logical CPUs, Python {meta['machine']['python']}",
+        f"- Clients C={meta['clients']}, duration T={meta['duration_s']} s, outage "
+        f"{meta['outage_s'][0]}-{meta['outage_s'][1]} s, seed {meta['seed']}, "
+        f"repeats {meta['repeats']}",
+        "- Workload: each client loops GET /ok with 80-120 ms think time between logical calls.",
+        "- Values are the mean over repeats; (min-max) shown when repeats differ.",
+        "",
+        "| metric | " + " | ".join(names) + " |",
+        "|---|" + "---|" * len(names),
+    ]
+    for key, label in METRIC_ROWS:
+        lines.append(f"| {label} | " + " | ".join(fmt(summary[n][key]) for n in names) + " |")
+    lines += ["", "## Configs", ""]
+    for cfg in CONFIGS:
+        lines.append(f"- **{cfg.name}**: {cfg.description}")
+    lines += [
+        "",
+        "## Caveats",
+        "",
+        "- Client and server run on the same machine, so they compete for CPU and there is "
+        "no network latency or variance. Absolute numbers are not production numbers.",
+        "- The server is a single uvicorn process answering 503 from middleware during the "
+        "outage; a failing real service is usually slower and more expensive per request.",
+        "- Recovery time is measured on client-side completions bucketed at 250 ms.",
+        "",
+    ]
+    path.write_text("\n".join(lines))
+
+
+def plot(meta: dict[str, Any], runs: dict[str, list[dict[str, Any]]], path: Path) -> None:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    # Reference palette (dataviz skill), categorical slots 1-4 in fixed order.
+    colors = ["#257de0", "#f47230", "#00b894", "#f2a600"]
+    text, text2, grid, shade = "#191919", "#666666", "#e5e5e5", "#efefef"
+
+    names = list(runs)
+    fig, axes = plt.subplots(
+        len(names), 1, figsize=(9, 2.1 * len(names) + 0.8), sharex=True, sharey=True
+    )
+    ymax = max(b["total"] for rs in runs.values() for b in rs[0]["timeline"]) * 4 * 1.1
+    for ax, name, color in zip(axes, names, colors, strict=False):
+        timeline = runs[name][0]["timeline"]
+        xs = [b["t"] for b in timeline]
+        ys = [b["total"] * (1000 / BUCKET_MS) for b in timeline]
+        ax.axvspan(*meta["outage_s"], color=shade, zorder=0, lw=0)
+        ax.step(xs, ys, where="post", color=color, lw=2, solid_joinstyle="round")
+        ax.set_ylim(0, ymax)
+        ax.grid(axis="y", color=grid, lw=1)
+        ax.set_axisbelow(True)
+        for side in ("top", "right", "left"):
+            ax.spines[side].set_visible(False)
+        ax.spines["bottom"].set_color(grid)
+        ax.tick_params(colors=text2, labelsize=9, length=0)
+        amp = runs[name][0]["retry_amplification"]
+        ax.set_title(
+            f"{name}  ·  amplification {amp:.2f}x", loc="left", color=text, fontsize=10, pad=4
+        )
+    axes[0].text(
+        sum(meta["outage_s"]) / 2,
+        ymax * 0.97,
+        "outage",
+        ha="center",
+        va="top",
+        color=text2,
+        fontsize=9,
+    )
+    axes[-1].set_xlabel("seconds since start of run", color=text2, fontsize=9)
+    fig.supylabel("server requests / s (250 ms buckets)", color=text2, fontsize=9)
+    fig.suptitle(
+        f"Server load during a {meta['outage_s'][1] - meta['outage_s'][0]:g} s outage, "
+        f"{meta['clients']} clients (repeat 1 of {meta['repeats']})",
+        color=text,
+        fontsize=12,
+        x=0.02,
+        ha="left",
+    )
+    fig.tight_layout()
+    fig.savefig(path, dpi=150, facecolor="white")
+    plt.close(fig)
+
+
+# --------------------------------------------------------------------------- main
+
+
+async def main_async(args: argparse.Namespace) -> None:
+    outage = (args.outage_start, args.outage_end)
+    selected = [c for c in CONFIGS if not args.only or c.name in args.only]
+    runs: dict[str, list[dict[str, Any]]] = {c.name: [] for c in selected}
+    with run_server(args.port or free_port()) as url:
+        for rep in range(args.repeats):
+            for cfg in selected:
+                result = await run_config(
+                    cfg, url, args.clients, args.duration, outage, args.seed + rep
+                )
+                runs[cfg.name].append(result)
+                print(
+                    f"[repeat {rep + 1}/{args.repeats}] {cfg.name:20s} "
+                    f"calls={result['logical_calls']:5d} ok={result['successful_calls']:5d} "
+                    f"server={result['server_requests']:6d} "
+                    f"amp={result['retry_amplification']:.2f} "
+                    f"p95={result['latency_p95_s']:.3f}s "
+                    f"recovery={result['recovery_time_s']}",
+                    flush=True,
+                )
+                await asyncio.sleep(1.0)
+
+    meta = {
+        "command": "python -m experiments.outage " + " ".join(sys.argv[1:]),
+        "date_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M"),
+        "machine": machine_info(),
+        "clients": args.clients,
+        "duration_s": args.duration,
+        "outage_s": list(outage),
+        "seed": args.seed,
+        "repeats": args.repeats,
+        "bucket_ms": BUCKET_MS,
+    }
+    out = Path(args.out)
+    (out / "raw").mkdir(parents=True, exist_ok=True)
+    raw = {
+        name: [[r.__dict__ for r in run.pop("_records")] for run in rs] for name, rs in runs.items()
+    }
+    (out / "raw" / "calls.json").write_text(json.dumps(raw))
+    summary = {name: aggregate(rs) for name, rs in runs.items()}
+    (out / "results.json").write_text(
+        json.dumps({"meta": meta, "summary": summary, "runs": runs}, indent=1)
+    )
+    write_markdown(meta, summary, out / "results.md")
+    plot(meta, runs, out / "chart.png")
+    print(f"wrote {out}/results.json, results.md, chart.png")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--clients", type=int, default=50)
+    parser.add_argument("--duration", type=float, default=20.0)
+    parser.add_argument("--outage-start", type=float, default=5.0)
+    parser.add_argument("--outage-end", type=float, default=10.0)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--repeats", type=int, default=1)
+    parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--only", nargs="*", help="run only these config names")
+    parser.add_argument("--out", default=str(RESULTS_DIR))
+    args = parser.parse_args()
+    if not 0 <= args.outage_start < args.outage_end <= args.duration:
+        parser.error("need 0 <= outage-start < outage-end <= duration")
+    asyncio.run(main_async(args))
+
+
+if __name__ == "__main__":
+    main()
