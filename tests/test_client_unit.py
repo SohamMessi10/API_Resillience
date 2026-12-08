@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import random
 import time
@@ -571,3 +572,91 @@ async def test_retry_refused_by_deadline_does_not_spend_budget() -> None:
         with pytest.raises(DeadlineExceeded):
             await client.get("/x", deadline=0.5)
     assert budget.retries_in_window == 0
+
+
+# Plumbing coverage.
+@pytest.mark.parametrize("verb", ["get", "head", "options", "post", "put", "patch", "delete"])
+async def test_verb_shortcuts_send_the_right_method(verb: str) -> None:
+    client, script, _ = make_client([200])
+    async with client:
+        await getattr(client, verb)("/thing")
+    assert script.requests[0].method == verb.upper()
+
+
+@pytest.mark.parametrize("bad", [0, -1])
+def test_non_positive_attempt_timeout_rejected(bad: float) -> None:
+    with pytest.raises(ValueError):
+        ResilientClient(attempt_timeout=bad)
+
+
+class ExpiringClock(FakeClock):
+    """A third-party clock whose timeout() fires immediately and has no expired()."""
+
+    def timeout(self, seconds: float) -> contextlib.AbstractAsyncContextManager[object]:
+        clock = self
+
+        class _Expire:
+            async def __aenter__(self) -> None:
+                return None
+
+            async def __aexit__(self, *exc: object) -> None:
+                clock.advance(seconds)  # the whole remaining budget is gone
+                raise TimeoutError
+
+        return _Expire()
+
+
+async def test_deadline_detected_for_clocks_without_expired() -> None:
+    clock = ExpiringClock()
+    client, _, _ = make_client([200], clock=clock)
+    async with client:
+        with pytest.raises(DeadlineExceeded, match="during attempt"):
+            await client.get("/thing", deadline=1.0)
+
+
+async def test_rate_limit_wait_that_uses_the_whole_deadline_fails_without_sleeping() -> None:
+    clock = FakeClock()
+    bucket = TokenBucket(rate=1, capacity=1, clock=clock)
+    await bucket.acquire()  # next token in exactly 1 s
+    client, script, _ = make_client([200], clock=clock)
+    client.rate_limiter = bucket
+    async with client:
+        with pytest.raises(DeadlineExceeded, match="rate-limit wait exceeds"):
+            await client.get("/thing", deadline=1.0)
+    assert script.calls == 0
+    assert clock.sleeps == []  # it used to sleep the full second, then fail
+
+
+async def test_response_inside_deadline_exceeded_carries_history() -> None:
+    client, _, _ = make_client([503], jitter="none", base_delay=1.0)
+    async with client:
+        with pytest.raises(DeadlineExceeded) as info:
+            await client.get("/thing", deadline=0.5)
+    response = info.value.last_response
+    assert response is not None
+    assert attempt_history(response) == info.value.history
+    assert attempt_history(response)[-1].decision == "give_up"
+
+
+async def test_query_string_is_kept_out_of_events_and_errors_by_default(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    events: list[AttemptEvent] = []
+    client, script, _ = make_client([httpx.ConnectError("down")], events=events, max_attempts=2)
+    with caplog.at_level(logging.DEBUG, logger="resilab"):
+        async with client:
+            with pytest.raises(RetriesExhausted) as info:
+                await client.get("/thing?api_key=s3cret&page=2")
+    assert script.requests[0].url.query == b"api_key=s3cret&page=2"  # still sent
+    assert all(e.url == "http://test/thing" for e in events)
+    assert "s3cret" not in str(info.value)
+    assert not any("s3cret" in r.getMessage() for r in caplog.records)
+
+
+async def test_log_query_opt_in_keeps_the_full_url() -> None:
+    events: list[AttemptEvent] = []
+    client, _, _ = make_client([200], events=events)
+    client.log_query = True
+    async with client:
+        await client.get("/thing?page=2")
+    assert events[0].url == "http://test/thing?page=2"

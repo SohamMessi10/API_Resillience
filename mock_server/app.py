@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 import random
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -58,8 +58,10 @@ class ServerState:
         wall_time: Callable[[], float],
         limited_rate: float,
         limited_capacity: float,
+        max_timeline: int,
     ) -> None:
         self.seed = seed
+        self.max_timeline = max_timeline
         self.limited_rate = limited_rate
         self.limited_capacity = limited_capacity
         self.clock = clock
@@ -69,7 +71,10 @@ class ServerState:
     def reset(self) -> None:
         self.started_at = self.clock.now()
         self.by_status: Counter[int] = Counter()
-        self.timeline: list[tuple[float, int]] = []
+        # Bounded: a long-running server would otherwise grow without limit.
+        # The oldest entries are dropped first and counted in stats().
+        self.timeline: deque[tuple[float, int]] = deque(maxlen=self.max_timeline)
+        self.timeline_dropped = 0
         self.rng = random.Random(self.seed)
         self.flaky_rngs: dict[int, random.Random] = {}
         self.fail_counts: Counter[str] = Counter()
@@ -81,6 +86,8 @@ class ServerState:
 
     def record(self, status: int) -> None:
         self.by_status[status] += 1
+        if len(self.timeline) == self.max_timeline:
+            self.timeline_dropped += 1
         self.timeline.append((self.clock.now() - self.started_at, status))
 
     def in_outage(self) -> bool:
@@ -94,6 +101,7 @@ class ServerState:
             "total": sum(self.by_status.values()),
             "by_status": {str(k): v for k, v in sorted(self.by_status.items())},
             "outage_active": self.in_outage(),
+            "timeline_dropped": self.timeline_dropped,
         }
 
     def timeline_buckets(self, bucket_s: float) -> list[dict[str, Any]]:
@@ -118,9 +126,12 @@ def create_app(
     wall_time: Callable[[], float] = time.time,
     limited_rate: float = 5.0,
     limited_capacity: float = 5.0,
+    max_timeline: int = 1_000_000,
 ) -> FastAPI:
     app = FastAPI(title="resilab mock server")
-    state = ServerState(seed, clock or RealClock(), wall_time, limited_rate, limited_capacity)
+    state = ServerState(
+        seed, clock or RealClock(), wall_time, limited_rate, limited_capacity, max_timeline
+    )
     app.state.server = state
 
     @app.middleware("http")

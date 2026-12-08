@@ -69,6 +69,9 @@ class ResilientClient:
     With a ``rate_limiter``, a token is taken before every attempt, retries
     included. The wait counts against the deadline.
 
+    ``AttemptEvent.url``, DEBUG logs and exception messages omit the query
+    string unless ``log_query=True``.
+
     Every returned response carries its attempt history; read it with
     :func:`attempt_history`.
     """
@@ -85,6 +88,7 @@ class ResilientClient:
         clock: Clock | None = None,
         on_event: EventCallback | None = None,
         wall_time: Callable[[], float] = time.time,
+        log_query: bool = False,
         client: httpx.AsyncClient | None = None,
         **client_kwargs: Any,
     ) -> None:
@@ -103,6 +107,7 @@ class ResilientClient:
         self._clock: Clock = clock or RealClock()
         self._on_event = on_event
         self._wall_time = wall_time
+        self.log_query = log_query
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(**client_kwargs)
 
@@ -137,7 +142,10 @@ class ResilientClient:
         policy = self.policy
         clock = self._clock
         history: list[AttemptEvent] = []
-        url_text = str(self._client.base_url.join(url)) if self._client.base_url else str(url)
+        full_url = self._client.base_url.join(url) if self._client.base_url else httpx.URL(url)
+        # Query strings often carry tokens or personal data; keep them out of
+        # events, logs and exception messages unless asked.
+        url_text = str(full_url if self.log_query else full_url.copy_with(query=None))
         budget = self.deadline if deadline is None else deadline
         if budget is not None and budget <= 0:
             raise ValueError("deadline must be > 0")
@@ -176,7 +184,7 @@ class ResilientClient:
             return DeadlineExceeded(
                 f"{method} {url_text}: {message} (deadline {budget}s, {len(history)} attempt(s))",
                 history,
-                last_response=last_response,
+                last_response=self._attach(last_response, history),
                 last_exception=last_exc,
             )
 
@@ -194,7 +202,7 @@ class ResilientClient:
                     f"{method} {url_text}: circuit open, next probe in {wait:.3f}s "
                     f"({len(history)} attempt(s) made)",
                     history,
-                    last_response=last_response,
+                    last_response=self._attach(last_response, history),
                     last_exception=last_exc,
                     retry_in=wait,
                 )
@@ -269,7 +277,7 @@ class ResilientClient:
                 raise CircuitOpen(
                     f"{method} {url_text}: {why}, next probe in {wait:.3f}s",
                     history,
-                    last_response=last_response,
+                    last_response=self._attach(last_response, history),
                     last_exception=last_exc,
                     retry_in=wait,
                 ) from last_exc
@@ -381,6 +389,13 @@ class ResilientClient:
     def _finish(response: httpx.Response, history: list[AttemptEvent]) -> httpx.Response:
         response.extensions[HISTORY_EXTENSION] = tuple(history)
         return response
+
+    @classmethod
+    def _attach(
+        cls, response: httpx.Response | None, history: list[AttemptEvent]
+    ) -> httpx.Response | None:
+        """Give a response carried by an exception the same history as a returned one."""
+        return None if response is None else cls._finish(response, history)
 
     async def get(self, url: httpx.URL | str, **kwargs: Any) -> httpx.Response:
         return await self.request("GET", url, **kwargs)

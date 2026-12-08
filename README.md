@@ -218,8 +218,8 @@ Current suite: **434 tests, all passing in about 1-2 s** (`pytest -q`, Python 3.
 - Retries rebuild the request from its arguments. Streaming (generator) request bodies cannot be replayed.
 - The experiment runs client and server on one machine over localhost, so there is no network variance and the two share CPU (see caveats above).
 - The deadline is enforced by the event loop, so a busy loop can overshoot it by a few ms (up to 46 ms observed in the experiment).
-- `AttemptEvent.url` and the DEBUG log line carry the full URL, query string included. Do not put secrets in query parameters, or filter them in your `on_event` callback.
-- The mock server is a local test tool: its `/admin/*` endpoints are unauthenticated and its in-memory state grows with every request until `/admin/reset`. Bind it to localhost only.
+- `AttemptEvent.url`, DEBUG logs and exception messages drop the query string by default (`log_query=True` keeps it). Headers and bodies are never logged, but the path is, so do not put secrets in URL paths.
+- The mock server is a local test tool: its `/admin/*` endpoints are unauthenticated. The request timeline is capped (`max_timeline`, default 1,000,000 entries, with drops counted), but orders and idempotency keys stay in memory until `/admin/reset`. Bind it to localhost only.
 - `Retry-After` HTTP-dates are compared with the local wall clock, so clock skew between client and server shifts the wait.
 
 ## Future work

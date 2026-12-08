@@ -67,5 +67,11 @@ def test_garbage_is_none(value: str | None) -> None:
     assert parse_retry_after(value, wall_time=fixed_now) is None
 
 
+def test_http_date_without_gmt_zone_is_rejected() -> None:
+    # "-0000" means "local time, zone unknown": parsedate_to_datetime returns a
+    # naive datetime, which cannot be compared to Unix time safely.
+    assert parse_retry_after("Wed, 21 Oct 2015 07:28:00 -0000", wall_time=fixed_now) is None
+
+
 def test_defaults_to_real_wall_time() -> None:
     assert parse_retry_after("4") == 4.0
