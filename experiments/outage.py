@@ -672,7 +672,7 @@ async def main_async(args: argparse.Namespace) -> None:
     (out / "raw" / "calls.json").write_text(json.dumps(raw))
     summary = {name: aggregate(rs) for name, rs in runs.items()}
     (out / "results.json").write_text(
-        json.dumps({"meta": meta, "summary": summary, "runs": runs}, indent=1)
+        json.dumps({"meta": meta, "summary": summary, "runs": runs}, indent=1) + "\n"
     )
     write_markdown(meta, summary, out / "results.md")
     plot(meta, runs, out / "chart.png")
