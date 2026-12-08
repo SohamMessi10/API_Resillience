@@ -17,6 +17,9 @@ version in `pyproject.toml` (0.1.0) is the one the first release will carry.
   spends a token.
 - `CircuitBreaker` (closed / open / half-open) and `HostCircuitBreakers` (one
   breaker per host, LRU-bounded); calls fail fast with `CircuitOpen`.
+- Optional failure-rate rule for `CircuitBreaker` and `HostCircuitBreakers`
+  (`failure_rate_threshold`, `minimum_calls`, `window`): opens on the share of
+  failures in a sliding window, not just on consecutive failures.
 - `RetryBudget`: caps retries at a fraction of recent calls over a sliding
   window.
 - Attempt history on every response (`attempt_history()`), including

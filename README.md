@@ -22,7 +22,7 @@ During an outage, enough clients like that turn a short failure into a long one:
 - **Idempotency safety.** GET, HEAD, OPTIONS, PUT and DELETE are retried. POST and PATCH are retried only with an `Idempotency-Key` header.
 - **`Retry-After`** in delay-seconds and HTTP-date forms, clamped to `max_retry_after`. If the wait does not fit in the remaining deadline, the client fails *now* with `DeadlineExceeded` instead of sleeping only to fail.
 - **Client-side token bucket.** Every attempt takes a token, retries included.
-- **Circuit breaker** (closed / open / half-open): after repeated 5xx or transport failures, calls fail fast with `CircuitOpen` without touching the network. Use one per client (`CircuitBreaker`) or one per host (`HostCircuitBreakers`).
+- **Circuit breaker** (closed / open / half-open): after repeated 5xx or transport failures, calls fail fast with `CircuitOpen` without touching the network. Use one per client (`CircuitBreaker`) or one per host (`HostCircuitBreakers`). By default it opens on consecutive failures; `failure_rate_threshold=` also opens it when the share of failures in a sliding window gets too high, which catches intermittent errors that never line up.
 - **Retry budget**: retries are capped at a fraction of recent calls over a sliding window.
 - **Injectable clock and RNG.** The test suite never sleeps for real and asserts exact backoff sequences.
 - **Structured per-attempt events** (`AttemptEvent`) passed to a callback and logged on the `resilab` logger at DEBUG.
@@ -140,6 +140,21 @@ async def main() -> None:
 
 
 asyncio.run(main())
+```
+
+A breaker that also opens on intermittent failures (here: half of the last 10 s of calls, once there are at least 20):
+
+```python
+from resilab import CircuitBreaker
+
+breaker = CircuitBreaker(
+    failure_threshold=5,  # 5 failures in a row opens it, as before
+    recovery_timeout=5.0,
+    failure_rate_threshold=0.5,
+    minimum_calls=20,
+    window=10.0,
+)
+client = ResilientClient(base_url="https://api.example.com", circuit_breaker=breaker)
 ```
 
 What `request()` does with each outcome:
@@ -270,7 +285,7 @@ Caveats: client and server run on one machine over localhost, so there is no net
 - **Integration**: the real FastAPI app runs in-process through `httpx.ASGITransport`, with client and server sharing one `FakeClock`, so server rate limiting and outages also run on fake time.
 - One unit test uses real time (~50 ms) to prove the deadline cuts a hung attempt.
 
-Current suite: **484 tests, all passing in about 2 s** (`pytest -q`, Python 3.12.3; CI also runs 3.11). `pytest --cov` reports 99% line+branch coverage of `resilab` and `mock_server` combined, measured on 2026-12-08. No coverage threshold is enforced.
+Current suite: **502 tests, all passing in about 2 s** (`pytest -q`, Python 3.12.3; CI also runs 3.11). `pytest --cov` reports 99% line+branch coverage of `resilab` and `mock_server` combined, measured on 2026-12-08. No coverage threshold is enforced.
 
 ## Limitations
 
@@ -285,7 +300,7 @@ Current suite: **484 tests, all passing in about 2 s** (`pytest -q`, Python 3.12
 
 ## Future work
 
-- A failure-rate breaker (open on the share of failed calls in a window, not a consecutive count), and a slow-call rule for services that degrade without failing. Neither is needed for the slow outage above, where a short attempt timeout was enough.
+- A slow-call rule for services that degrade without failing (slow successes). The slow outage above did not need one: a short attempt timeout was enough.
 - Distributed rate limiting (e.g. a Redis token bucket), which trades accuracy for coordination cost.
 - Experiment across two machines with injected network latency.
 

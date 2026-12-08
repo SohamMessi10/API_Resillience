@@ -39,11 +39,12 @@ COMPLETED:
 - Experiment: open-loop Poisson workload (`--workload open --rate --max-in-flight`, shed calls recorded), `--outage-mode fast|slow`, resilient+breaker+budget config. Open loop and closed loop both re-run with 3 repeats after the TokenBucket fix. VERIFIED (2026-12-08 05:25-05:50 UTC)
 - TokenBucket.acquire: max_wait now bounds the time queued for the lock as well as the refill sleep (bug found by the open-loop run). VERIFIED (regression tests fail before the fix, pass after)
 - Slow-failure outage run (`--outage-mode slow --slow-delay 1.0`, closed loop, 3 repeats, 8 configs incl. a 0.25 s attempt-timeout breaker), published in experiments/results/slow_outage/. VERIFIED (2026-12-08 06:25 UTC)
+- CircuitBreaker failure-rate rule (`failure_rate_threshold`, `minimum_calls`, `window`), also on HostCircuitBreakers. VERIFIED (unit tests, a reference-model property test checked by mutation, and a client-level test against an intermittently failing server)
 - Mock server buckets requests by arrival time, not completion (bug found by the first slow-outage run). VERIFIED (regression test fails before the fix, pass after)
 
 NEXT:
 - Soham: review and merge PRs #1 -> #10 in order (stacked), with merge commits.
-- Circuit breaker: a failure-rate rule (optional). For the slow outage, a 0.25 s attempt timeout was enough: measured, see README.
+- Experiment: an intermittent-failure scenario (e.g. 60% 503s) to measure the failure-rate breaker under load. So far it is only unit- and client-tested.
 
 KNOWN BUGS:
 - Fast-outage results (closed and open loop) were produced before the arrival-time fix. Requests there finish within ms, so at most a few requests near a 250 ms bucket edge could move; not re-run.
@@ -95,6 +96,7 @@ COMMANDS VERIFIED:
 - `pytest -q`: 399 passed; `pytest --cov`: 97% line+branch over resilab + mock_server (Tier 3)
 - `pytest -q`: 434 passed; `pytest --cov`: 97% (Tier 4)
 - `pytest -q`: 484 passed; `pytest --cov`: 99% line+branch over resilab + mock_server (after hardening and the TokenBucket fix)
+- `pytest -q`: 502 passed; `pytest --cov`: 99% (after the failure-rate breaker)
 - `python -m experiments.outage --repeats 3 --workload open --rate 7 --out experiments/results/open_loop` and `python -m experiments.outage --repeats 3`, 7 configs each: completed (2026-12-08 05:25 and 05:50 UTC)
 - `python -m experiments.outage --repeats 3` with 6 configs: completed in about 7 min (2026-12-08 05:01 UTC)
 - GitHub Actions CI: green on PRs #1-#9 (3.11 and 3.12), re-checked after the authorship rewrite
