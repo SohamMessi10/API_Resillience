@@ -144,8 +144,7 @@ class ResilientClient:
                 reason=reason,
             )
             history.append(event)
-            if self._on_event is not None:
-                self._on_event(event)
+            self._emit(event)
 
         def deadline_exceeded(message: str) -> DeadlineExceeded:
             return DeadlineExceeded(
@@ -227,6 +226,28 @@ class ResilientClient:
             await clock.sleep(delay)
 
         raise AssertionError("unreachable: the last attempt always returns or raises")
+
+    def _emit(self, event: AttemptEvent) -> None:
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "attempt=%d %s %s status=%s exception=%s elapsed=%.3fs decision=%s "
+                "delay=%.3fs reason=%s",
+                event.attempt,
+                event.method,
+                event.url,
+                event.status,
+                event.exception_type,
+                event.elapsed,
+                event.decision,
+                event.delay,
+                event.reason,
+            )
+        if self._on_event is not None:
+            try:
+                self._on_event(event)
+            except Exception:
+                # A broken metrics hook must not turn into a failed request.
+                logger.exception("resilab on_event callback raised; ignoring")
 
     def _stop_reason(self, attempt: int, method: str, kwargs: dict[str, Any]) -> str | None:
         """Why a retryable failure must not be retried, or None to retry."""

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import random
 import time
 from email.utils import formatdate
@@ -492,3 +493,32 @@ async def test_rate_limit_wait_counts_against_deadline() -> None:
         await client.get("/thing", deadline=2.0)
     assert clock.sleeps == [0.5]
     assert script.requests[0].extensions["timeout"]["read"] == pytest.approx(1.5)
+
+
+# Logging.
+async def test_attempts_are_logged_at_debug(caplog: pytest.LogCaptureFixture) -> None:
+    client, _, _ = make_client([503, 200])
+    with caplog.at_level(logging.DEBUG, logger="resilab"):
+        async with client:
+            await client.get("/thing")
+    messages = [r.getMessage() for r in caplog.records if r.name == "resilab"]
+    assert len(messages) == 2
+    assert "attempt=1 GET http://test/thing status=503" in messages[0]
+    assert "decision=retry" in messages[0]
+    assert "decision=success" in messages[1]
+
+
+async def test_failing_event_callback_does_not_break_the_request(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def broken(event: AttemptEvent) -> None:
+        raise RuntimeError("metrics backend down")
+
+    client, script, _ = make_client([503, 200])
+    client._on_event = broken
+    with caplog.at_level(logging.ERROR, logger="resilab"):
+        async with client:
+            response = await client.get("/thing")
+    assert response.status_code == 200
+    assert script.calls == 2
+    assert sum("on_event callback raised" in r.getMessage() for r in caplog.records) == 2
