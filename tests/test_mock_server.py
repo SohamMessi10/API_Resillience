@@ -110,3 +110,35 @@ async def test_limited_returns_429_with_retry_after_when_empty(clock: FakeClock)
         assert r.headers["Retry-After"] == "2"  # one token at 0.5/s takes 2 s
         clock.advance(2)
         assert (await c.get("/limited")).status_code == 200
+
+
+async def test_orders_without_key_create_every_time(http: httpx.AsyncClient) -> None:
+    a = await http.post("/orders", json={"sku": "x"})
+    b = await http.post("/orders", json={"sku": "x"})
+    assert (a.status_code, b.status_code) == (201, 201)
+    assert a.json()["id"] != b.json()["id"]
+    assert (await http.get("/orders/count")).json() == {"count": 2}
+
+
+async def test_orders_with_key_replay_the_same_order(http: httpx.AsyncClient) -> None:
+    headers = {"Idempotency-Key": "order-1"}
+    a = await http.post("/orders", json={"sku": "x"}, headers=headers)
+    b = await http.post("/orders", json={"sku": "x"}, headers=headers)
+    assert a.json() == b.json()
+    assert "Idempotent-Replayed" not in a.headers
+    assert b.headers["Idempotent-Replayed"] == "true"
+    assert (await http.get("/orders/count")).json() == {"count": 1}
+
+
+async def test_orders_key_reuse_with_different_body_is_rejected(http: httpx.AsyncClient) -> None:
+    headers = {"Idempotency-Key": "order-2"}
+    await http.post("/orders", json={"sku": "x"}, headers=headers)
+    r = await http.post("/orders", json={"sku": "y"}, headers=headers)
+    assert r.status_code == 422
+    assert (await http.get("/orders/count")).json() == {"count": 1}
+
+
+async def test_lost_response_still_creates_the_order(http: httpx.AsyncClient) -> None:
+    r = await http.post("/orders?lose_first_n=1", json={"sku": "x"})
+    assert r.status_code == 503
+    assert (await http.get("/orders/count")).json() == {"count": 1}

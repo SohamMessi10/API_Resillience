@@ -52,6 +52,9 @@ class ServerState:
         self.rng = random.Random(self.seed)
         self.flaky_rngs: dict[int, random.Random] = {}
         self.fail_counts: Counter[str] = Counter()
+        self.orders: dict[int, dict[str, Any]] = {}
+        self.idempotency: dict[str, tuple[bytes, int]] = {}
+        self.lost_responses: Counter[str] = Counter()
         self.limiter = TokenBucket(self.limited_rate, self.limited_capacity, clock=self.clock)
 
     def record(self, status: int) -> None:
@@ -135,6 +138,45 @@ def create_app(
             status_code=429,
             headers={"Retry-After": str(retry_after)},
         )
+
+    @app.post("/orders")
+    async def create_order(request: Request, lose_first_n: int = 0) -> Response:
+        """Create an order; de-duplicate by ``Idempotency-Key``.
+
+        A repeated key with the same body replays the original order (same id,
+        ``Idempotent-Replayed: true``) without creating another. The same key
+        with a different body is a client bug: 422.
+
+        ``lose_first_n`` simulates the dangerous failure: the order *is*
+        created, but the first N responses for that key (or for key-less
+        requests) are replaced by a 503, as if the response were lost.
+        """
+        body = await request.body()
+        key = request.headers.get("Idempotency-Key")
+        replayed = False
+        if key is not None and key in state.idempotency:
+            seen_body, order_id = state.idempotency[key]
+            if seen_body != body:
+                return JSONResponse(
+                    {"error": "Idempotency-Key reused with a different body"}, status_code=422
+                )
+            replayed = True
+        else:
+            order_id = len(state.orders) + 1
+            state.orders[order_id] = {"id": order_id, "body": body.decode(errors="replace")}
+            if key is not None:
+                state.idempotency[key] = (body, order_id)
+
+        bucket = key or ""
+        if state.lost_responses[bucket] < lose_first_n:
+            state.lost_responses[bucket] += 1
+            return JSONResponse({"error": "response lost after commit"}, status_code=503)
+        headers = {"Idempotent-Replayed": "true"} if replayed else {}
+        return JSONResponse({"id": order_id}, status_code=201, headers=headers)
+
+    @app.get("/orders/count")
+    async def order_count() -> dict[str, int]:
+        return {"count": len(state.orders)}
 
     @app.get("/admin/stats")
     async def stats() -> dict[str, Any]:

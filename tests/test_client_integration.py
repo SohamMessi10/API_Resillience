@@ -88,3 +88,44 @@ async def test_client_honors_server_retry_after_on_limited(clock: FakeClock) -> 
     # The client waited what the server asked (4 s at 0.25 tokens/s), not its
     # own sub-second backoff.
     assert clock.sleeps == [4.0]
+
+
+# 17. Idempotency keys make the retried POST safe.
+async def order_count(client: ResilientClient) -> int:
+    return (await client.get("/orders/count")).json()["count"]
+
+
+async def test_retried_post_with_key_creates_exactly_one_order(client: ResilientClient) -> None:
+    response = await client.post(
+        "/orders?lose_first_n=1",
+        json={"sku": "book"},
+        headers={"Idempotency-Key": "checkout-42"},
+    )
+    assert response.status_code == 201
+    assert response.headers["Idempotent-Replayed"] == "true"
+    assert [e.status for e in attempt_history(response)] == [503, 201]
+    assert await order_count(client) == 1
+
+
+async def test_post_without_key_is_sent_once_even_when_the_response_is_lost(
+    client: ResilientClient,
+) -> None:
+    response = await client.post("/orders?lose_first_n=1", json={"sku": "book"})
+    # The caller sees a failure even though the order exists: the client cannot
+    # know, and refuses to guess by sending it again.
+    assert response.status_code == 503
+    assert len(attempt_history(response)) == 1
+    assert await order_count(client) == 1
+
+
+async def test_blindly_retrying_post_without_key_duplicates_the_order(
+    app: FastAPI, clock: FakeClock
+) -> None:
+    # Counter-example: a policy that (wrongly) treats POST as idempotent.
+    unsafe = RetryPolicy(idempotent_methods={"GET", "POST"}, rng=random.Random(0))
+    async with ResilientClient(
+        policy=unsafe, clock=clock, transport=httpx.ASGITransport(app=app), base_url="http://m"
+    ) as client:
+        response = await client.post("/orders?lose_first_n=1", json={"sku": "book"})
+        assert response.status_code == 201
+        assert await order_count(client) == 2
