@@ -153,9 +153,10 @@ class CircuitBreaker:
             self._outcomes.popleft()
 
     def _open(self) -> None:
+        # Outcomes stay as they are: nothing is recorded while open or
+        # half-open, and the probe that closes the circuit starts a fresh window.
         self._state = "open"
         self._opened_at = self._clock.now()
-        self._outcomes.clear()
 
 
 class HostCircuitBreakers:
