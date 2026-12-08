@@ -129,6 +129,18 @@ CONFIGS: list[ClientConfig] = [
         breaker=(5, 1.0),
         budget=(0.2, 3),
     ),
+    ClientConfig(
+        name="resilient+breaker+0.25s-timeout",
+        description=(
+            "resilient + breaker, with a 0.25 s per-attempt timeout instead of 2 s, so a "
+            "slow failure is counted after 0.25 s"
+        ),
+        policy=lambda rng: RetryPolicy(max_attempts=6, base_delay=0.1, jitter="full", rng=rng),
+        attempt_timeout=0.25,
+        deadline=2.0,
+        bucket=(15.0, 5.0),
+        breaker=(5, 1.0),
+    ),
 ]
 
 
@@ -567,8 +579,17 @@ def plot(meta: dict[str, Any], runs: dict[str, list[dict[str, Any]]], path: Path
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    # Reference palette (dataviz skill), categorical slots 1-7 in fixed order.
-    colors = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2"]
+    # Reference palette (dataviz skill), categorical slots 1-8 in fixed order.
+    colors = [
+        "#257de0",
+        "#f47230",
+        "#00b894",
+        "#f2a600",
+        "#ee7fac",
+        "#008a17",
+        "#6a4ce2",
+        "#ec4647",
+    ]
     if len(runs) > len(colors):
         raise ValueError(f"plot supports at most {len(colors)} configs, got {len(runs)}")
     text, text2, grid, shade = "#191919", "#666666", "#e5e5e5", "#efefef"
@@ -649,7 +670,7 @@ async def main_async(args: argparse.Namespace) -> None:
                 )
                 runs[cfg.name].append(result)
                 print(
-                    f"[repeat {rep + 1}/{args.repeats}] {cfg.name:26s} "
+                    f"[repeat {rep + 1}/{args.repeats}] {cfg.name:32s} "
                     f"calls={result['logical_calls']:5d} ok={result['successful_calls']:5d} "
                     f"server={result['server_requests']:6d} "
                     f"amp={result['retry_amplification']:.2f} "

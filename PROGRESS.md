@@ -38,12 +38,12 @@ COMPLETED:
 - docs/portfolio.md: resume bullets, LinkedIn text, interview points, demo script; numbers only from the committed experiment run. VERIFIED against results.md
 - Experiment: open-loop Poisson workload (`--workload open --rate --max-in-flight`, shed calls recorded), `--outage-mode fast|slow`, resilient+breaker+budget config. Open loop and closed loop both re-run with 3 repeats after the TokenBucket fix. VERIFIED (2026-12-08 05:25-05:50 UTC)
 - TokenBucket.acquire: max_wait now bounds the time queued for the lock as well as the refill sleep (bug found by the open-loop run). VERIFIED (regression tests fail before the fix, pass after)
-- Slow-failure outage run (`--outage-mode slow --slow-delay 1.0`, closed loop, 3 repeats), published in experiments/results/slow_outage/. VERIFIED (2026-12-08 06:14 UTC)
+- Slow-failure outage run (`--outage-mode slow --slow-delay 1.0`, closed loop, 3 repeats, 8 configs incl. a 0.25 s attempt-timeout breaker), published in experiments/results/slow_outage/. VERIFIED (2026-12-08 06:25 UTC)
 - Mock server buckets requests by arrival time, not completion (bug found by the first slow-outage run). VERIFIED (regression test fails before the fix, pass after)
 
 NEXT:
 - Soham: review and merge PRs #1 -> #10 in order (stacked), with merge commits.
-- Circuit breaker: a slow-call or failure-rate rule. The slow-outage run showed a count-based breaker opening only as the outage ended (5 failures x ~1 s each).
+- Circuit breaker: a failure-rate rule (optional). For the slow outage, a 0.25 s attempt timeout was enough: measured, see README.
 
 KNOWN BUGS:
 - Fast-outage results (closed and open loop) were produced before the arrival-time fix. Requests there finish within ms, so at most a few requests near a 250 ms bucket edge could move; not re-run.
@@ -77,6 +77,7 @@ DECISIONS + WHY:
 - When an attempt trips the breaker, the client gives up immediately rather than sleeping the backoff first. If that attempt was also the last one allowed, RetriesExhausted wins.
 - Retry budget is checked last before a retry, so a retry refused by the deadline or breaker never spends budget.
 - Hardening pass (PRs #6-#8): strict mypy in CI; py.typed shipped; Hypothesis property tests; ASCII-only Retry-After digits (crash found by Hypothesis); rate-limit waits that would use the whole deadline are refused before sleeping; responses inside DeadlineExceeded/CircuitOpen carry history; query strings dropped from events/logs by default (log_query=True opts in); mock-server timeline capped.
+- Decision: no slow-call breaker rule for now. A breaker learns an attempt was slow only when it ends, so it would trip no sooner than the failure count did; a short per-attempt timeout does (measured).
 - Finding: the retry budget raised outage load in the closed loop (1,691 vs 1,136 requests) and lowered it in the open loop (2,627 vs 3,829). Both reported as measured.
 - Shed open-loop calls count as failed logical calls but are left out of the retry-amplification denominator, because they never reached the server.
 - Commit authorship: commits on the PR branches were re-authored from the environment's default identity to Soham's GitHub noreply address (trees, messages, dates and Co-Authored-By lines unchanged), at Soham's request.

@@ -240,19 +240,22 @@ In the runs above the server answers 503 at once. A struggling service often fai
 
 Mean of 3 repeats.
 
-| | naive | backoff, no jitter | backoff, full jitter | resilient | + breaker | + budget | + breaker + budget |
-|---|---|---|---|---|---|---|---|
-| server requests during the 5 s outage | 251 | 202 | 236 | 252 | 251 | 250 | 251 |
-| calls started during outage / failed | 50 / 0 | 50 / 0 | 50 / 0 | 150 / 100 | 150 / 150 | 150 / 100 | 150 / 150 |
-| p95 latency, calls started during outage | 5,099 ms | 5,523 ms | **7,236 ms** | 2,002 ms | 2,001 ms | 2,002 ms | 2,002 ms |
-| failed calls, whole run | 0 | 0 | 0 | 100 | **619** | 100 | **617** |
-| recovery to 90% of baseline success rate | 250 ms | 500 ms | **2,083 ms** | 417 ms | **1,333 ms** | 250 ms | 1,500 ms |
+| | naive | backoff, no jitter | backoff, full jitter | resilient | + breaker | + budget | + breaker + budget | + breaker, 0.25 s attempt timeout |
+|---|---|---|---|---|---|---|---|---|
+| server requests during the 5 s outage | 252 | 201 | 239 | 251 | 251 | 251 | 252 | **353** |
+| calls started during outage / failed | 50 / 0 | 50 / 0 | 50 / 0 | 150 / 100 | 150 / 150 | 150 / 100 | 150 / 150 | 1,308 / 1,307 |
+| p95 latency, calls started during outage | 5,073 ms | 5,527 ms | **7,270 ms** | 2,002 ms | 2,002 ms | 2,002 ms | 2,002 ms | **254 ms** |
+| failed calls, whole run | 0 | 0 | 0 | 100 | **622** | 100 | **622** | 1,566 |
+| recovery to 90% of baseline success rate | 250 ms | 583 ms | **2,250 ms** | 333 ms | **1,417 ms** | 417 ms | 1,250 ms | 750 ms |
+
+The last config is the breaker config with a 0.25 s per-attempt timeout instead of 2 s.
 
 What changes when failures are slow:
 
-- **The slowness itself caps the load, so retry strategy barely matters for load.** Each closed-loop client has one request in flight, and every request now takes 1 s, so 50 clients cannot send more than ~250 requests in 5 s. Every config landed at 202-252, against 7,572 for naive retries in the fast outage. Here a thread or connection pool fills up instead, and the cost moves to latency.
-- **Without a deadline, calls wait out the whole outage.** Naive calls started during the outage took 5.1 s (p95) and all eventually succeeded. Full-jitter backoff was the *slowest* (7.2 s p95, 2.1 s recovery): slow attempts plus random backoff push some calls well past the outage end. The 2 s deadline caps waiting at 2.0 s and fails two thirds of those calls instead.
-- **The circuit breaker tripped too late and hurt.** It opens after 5 consecutive failures, and each failure now takes ~1 s, so it opened about 5 s in, just as the outage ended. It then refused healthy calls for its 1 s cool-off: 619 failed calls against 100 for plain resilient, recovery 1,333 ms against 417 ms, and no load reduction during the outage. A count-based threshold is a time threshold of `failure_threshold × time per failure`. Against slow failures, a breaker needs a short per-attempt timeout or a slow-call/failure-rate rule. resilab's breaker has neither yet.
+- **The slowness itself caps the load, so retry strategy barely matters for load.** Each closed-loop client has one request in flight, and every request now takes 1 s, so 50 clients cannot send more than ~250 requests in 5 s. Every config with a 2 s attempt timeout landed at 201-252, against 7,572 for naive retries in the fast outage. Here a thread or connection pool fills up instead, and the cost moves to latency.
+- **Without a deadline, calls wait out the whole outage.** Naive calls started during the outage took 5.1 s (p95) and all eventually succeeded. Full-jitter backoff was the *slowest* (7.3 s p95, 2.3 s recovery): slow attempts plus random backoff push some calls well past the outage end. The 2 s deadline caps waiting at 2.0 s and fails two thirds of those calls instead.
+- **The circuit breaker tripped too late and hurt.** It opens after 5 consecutive failures, and each failure now takes ~1 s, so it opened about 5 s in, just as the outage ended. It then refused healthy calls for its 1 s cool-off: 622 failed calls against 100 for plain resilient, recovery 1,417 ms against 333 ms, and no load reduction during the outage. A count-based threshold is really a time threshold: `failure_threshold × time per failure`.
+- **A short attempt timeout makes the breaker work against slow failures, at a price.** Cutting each attempt at 0.25 s turns a 1 s slow failure into a 0.25 s one, so the breaker opens part-way into the outage, and the chart shows load tapering to probes only by about 7.5 s. Outage-time calls failed in 254 ms (p95) instead of waiting 2 s, and recovery took 750 ms instead of 1,417 ms. But total outage load went *up* 41% (353 vs 251), because until the breaker opened, each client was sending attempts up to four times as often. Those abandoned requests also still occupied the server for their full second. A slow-call rule would not have helped here: the breaker only learns an attempt was slow when it ends, which is the same 1 s. The attempt timeout is the lever, and it has to sit above normal latency (p95 here is ~5 ms) with room to spare.
 - **The budget did nothing here**, because calls rarely got to retry within the 2 s deadline.
 - **This run found a measurement bug.** The mock server stamped each request when it *finished*, so every held request landed 1 s late. The first slow-outage run showed every config at ~200 outage requests and a flat 200 req/s peak. Requests are now bucketed by arrival time, with a regression test, and the numbers above are from the re-run. Fast-outage requests finish within milliseconds, so the shift there is at most a few requests near a bucket edge; those runs were not repeated.
 
@@ -282,7 +285,7 @@ Current suite: **484 tests, all passing in about 2 s** (`pytest -q`, Python 3.12
 
 ## Future work
 
-- A slow-call rule for the circuit breaker (open when calls are slow, not only when they fail), which the slow-outage run showed is needed.
+- A failure-rate breaker (open on the share of failed calls in a window, not a consecutive count), and a slow-call rule for services that degrade without failing. Neither is needed for the slow outage above, where a short attempt timeout was enough.
 - Distributed rate limiting (e.g. a Redis token bucket), which trades accuracy for coordination cost.
 - Experiment across two machines with injected network latency.
 
