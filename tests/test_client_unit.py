@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import random
 import time
@@ -586,3 +587,28 @@ async def test_verb_shortcuts_send_the_right_method(verb: str) -> None:
 def test_non_positive_attempt_timeout_rejected(bad: float) -> None:
     with pytest.raises(ValueError):
         ResilientClient(attempt_timeout=bad)
+
+
+class ExpiringClock(FakeClock):
+    """A third-party clock whose timeout() fires immediately and has no expired()."""
+
+    def timeout(self, seconds: float) -> contextlib.AbstractAsyncContextManager[object]:
+        clock = self
+
+        class _Expire:
+            async def __aenter__(self) -> None:
+                return None
+
+            async def __aexit__(self, *exc: object) -> None:
+                clock.advance(seconds)  # the whole remaining budget is gone
+                raise TimeoutError
+
+        return _Expire()
+
+
+async def test_deadline_detected_for_clocks_without_expired() -> None:
+    clock = ExpiringClock()
+    client, _, _ = make_client([200], clock=clock)
+    async with client:
+        with pytest.raises(DeadlineExceeded, match="during attempt"):
+            await client.get("/thing", deadline=1.0)
