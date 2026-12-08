@@ -1,0 +1,61 @@
+"""The mock server on its own, in-process through httpx.ASGITransport."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+
+import httpx
+import pytest
+
+from mock_server import create_app
+from resilab import FakeClock
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    return FakeClock()
+
+
+@pytest.fixture
+async def http(clock: FakeClock) -> AsyncIterator[httpx.AsyncClient]:
+    app = create_app(seed=7, clock=clock)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://mock"
+    ) as client:
+        yield client
+
+
+async def test_ok(http: httpx.AsyncClient) -> None:
+    r = await http.get("/ok")
+    assert r.status_code == 200
+    assert r.json() == {"status": "ok"}
+
+
+@pytest.mark.parametrize("code", [200, 404, 429, 503])
+async def test_status_echo(http: httpx.AsyncClient, code: int) -> None:
+    assert (await http.get(f"/status/{code}")).status_code == code
+
+
+async def test_status_out_of_range(http: httpx.AsyncClient) -> None:
+    assert (await http.get("/status/999")).status_code == 400
+
+
+async def test_slow_sleeps_on_server_clock(http: httpx.AsyncClient, clock: FakeClock) -> None:
+    r = await http.get("/slow", params={"delay": 1.25})
+    assert r.json() == {"slept": 1.25}
+    assert clock.sleeps == [1.25]
+
+
+async def test_stats_count_by_status_and_skip_admin(http: httpx.AsyncClient) -> None:
+    await http.get("/ok")
+    await http.get("/status/503")
+    await http.get("/status/503")
+    await http.get("/admin/stats")
+    stats = (await http.get("/admin/stats")).json()
+    assert stats == {"total": 3, "by_status": {"200": 1, "503": 2}}
+
+
+async def test_reset_clears_stats(http: httpx.AsyncClient) -> None:
+    await http.get("/ok")
+    assert (await http.post("/admin/reset")).status_code == 200
+    assert (await http.get("/admin/stats")).json()["total"] == 0

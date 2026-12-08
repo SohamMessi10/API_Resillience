@@ -1,0 +1,98 @@
+"""Deterministic mock API for exercising resilient clients.
+
+Build a fresh app per test or per run with :func:`create_app`. All mutable
+state lives in a :class:`ServerState` on ``app.state.server``; pass a
+``resilab.FakeClock`` as ``clock`` to drive server time from tests.
+
+Run it for real with::
+
+    uvicorn mock_server.app:app --port 8000
+"""
+
+from __future__ import annotations
+
+import time
+from collections import Counter
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
+
+from resilab.clock import Clock, RealClock
+
+ADMIN_PREFIX = "/admin"
+
+
+class ServerState:
+    """Everything the scenarios remember between requests."""
+
+    def __init__(self, seed: int, clock: Clock, wall_time: Callable[[], float]) -> None:
+        self.seed = seed
+        self.clock = clock
+        self.wall_time = wall_time
+        self.reset()
+
+    def reset(self) -> None:
+        self.started_at = self.clock.now()
+        self.by_status: Counter[int] = Counter()
+        self.timeline: list[tuple[float, int]] = []
+
+    def record(self, status: int) -> None:
+        self.by_status[status] += 1
+        self.timeline.append((self.clock.now() - self.started_at, status))
+
+    def stats(self) -> dict[str, Any]:
+        return {
+            "total": sum(self.by_status.values()),
+            "by_status": {str(k): v for k, v in sorted(self.by_status.items())},
+        }
+
+
+def create_app(
+    seed: int = 0,
+    clock: Clock | None = None,
+    wall_time: Callable[[], float] = time.time,
+) -> FastAPI:
+    app = FastAPI(title="resilab mock server")
+    state = ServerState(seed, clock or RealClock(), wall_time)
+    app.state.server = state
+
+    @app.middleware("http")
+    async def count_requests(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        if request.url.path.startswith(ADMIN_PREFIX):
+            return await call_next(request)
+        response = await call_next(request)
+        state.record(response.status_code)
+        return response
+
+    @app.get("/ok")
+    async def ok() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/status/{code}")
+    async def status(code: int) -> Response:
+        if not 100 <= code <= 599:
+            return JSONResponse({"error": "status must be 100-599"}, status_code=400)
+        return JSONResponse({"status": code}, status_code=code)
+
+    @app.get("/slow")
+    async def slow(delay: float = 0.2) -> dict[str, float]:
+        await state.clock.sleep(delay)
+        return {"slept": delay}
+
+    @app.get("/admin/stats")
+    async def stats() -> dict[str, Any]:
+        return state.stats()
+
+    @app.post("/admin/reset")
+    async def reset() -> dict[str, str]:
+        state.reset()
+        return {"status": "reset"}
+
+    return app
+
+
+app = create_app()
