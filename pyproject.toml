@@ -24,6 +24,7 @@ dev = [
     "pytest-cov==7.1.0",
     "ruff==0.17.6",
     "mypy==2.4.1",
+    "hypothesis==6.170.33",
 ]
 
 [tool.setuptools.packages.find]
