@@ -2,7 +2,7 @@
 
 PROJECT: API Resilience Lab
 CURRENT VERSION: 0.1.0
-CURRENT PHASE / STATUS: Tiers 1-3 VERIFIED locally (library, mock server, experiment, README). Tier 4 (circuit breaker, retry budget) not started. CI workflow has not run on GitHub yet: nothing has been pushed.
+CURRENT PHASE / STATUS: Tiers 1-4 VERIFIED. Pushed to GitHub as stacked PRs #1-#5 for Soham to review; CI green on #1-#4 (Python 3.11 + 3.12).
 
 ARCHITECTURE:
 1. `resilab.ResilientClient` wraps `httpx.AsyncClient` and runs the retry loop.
@@ -31,12 +31,15 @@ COMPLETED:
 - examples/quickstart.py. VERIFIED (run against uvicorn on localhost)
 - Outage experiment (`python -m experiments.outage`): uvicorn subprocess, 50 clients, 4 configs, 3 repeats. VERIFIED (ran 2026-12-08; results committed in experiments/results/)
 - README with design decisions and measured results; usage snippet run against the mock server. VERIFIED
+- Tier 4: CircuitBreaker (closed/open/half-open, injectable clock) + client integration raising CircuitOpen. VERIFIED
+- Tier 4: RetryBudget (sliding window, ratio + min_retries) + client integration. VERIFIED
+- Experiment re-run with 6 configs (adds resilient+breaker, resilient+budget), 3 repeats. VERIFIED (2026-12-08 05:01 UTC)
 - Self-audit: documented URL/query-string logging and unauthenticated in-memory mock-server admin endpoints as limitations. VERIFIED (docs)
 - docs/portfolio.md: resume bullets, LinkedIn text, interview points, demo script; numbers only from the committed experiment run. VERIFIED against results.md
 
 NEXT:
-- Soham: decide whether to push to GitHub (pushing was blocked in this session pending approval). Then confirm CI passes.
-- Tier 4 (optional): circuit breaker on the injectable clock, then re-run the experiment; retry budget.
+- Soham: review and merge PRs #1 -> #5 in order (stacked).
+- Experiment: open-loop (Poisson) workload, where the retry budget should reduce load; combined breaker + budget config.
 
 KNOWN BUGS:
 - Deadline overshoot under event-loop load: in the experiment, the slowest call under a 2.000 s deadline took up to 2.046 s (50 clients + server on 4 CPUs). Inherent to cooperative scheduling; documented, not fixed.
@@ -66,6 +69,10 @@ DECISIONS + WHY:
 - Experiment: clients are built before t0 behind an asyncio.Barrier; httpx.AsyncClient construction (SSL context) otherwise showed up as ~0.5 s of missing load at the start of each run (seen in a smoke run, fixed before the measured runs).
 - Experiment adds a 4th config (full jitter without deadline or bucket) to separate the effect of jitter from the deadline and bucket.
 - Experiment chart: small multiples (one panel per config, shared axes) instead of 4 overlapping lines; colors from the dataviz skill's reference palette.
+- Breaker health rules: retryable 5xx, transport errors and mid-attempt deadline = failure; 429, non-retryable 5xx and non-retryable exceptions = neutral (frees the half-open probe); everything else, 4xx included = success.
+- When an attempt trips the breaker, the client gives up immediately rather than sleeping the backoff first. If that attempt was also the last one allowed, RetriesExhausted wins.
+- Retry budget is checked last before a retry, so a retry refused by the deadline or breaker never spends budget.
+- Finding: the retry budget raised outage load (1,663 vs 1,137 requests) because the experiment is closed-loop. Reported as is in the README, not tuned away.
 - httpx is pinned exactly (==0.29.0) as the handoff asked; a published library would normally use a compatible range.
 
 ENVIRONMENT VARIABLES: none
@@ -78,10 +85,13 @@ COMMANDS VERIFIED:
 - `uvicorn mock_server.app:app --port 8000` + `python examples/quickstart.py`: ran, outputs 200 after 3 attempts and 1 order
 - `python -m experiments.outage --repeats 3`: completed in about 5 min (2026-12-08 04:43 UTC)
 - `pytest -q`: 399 passed; `pytest --cov`: 97% line+branch over resilab + mock_server (Tier 3)
+- `pytest -q`: 434 passed; `pytest --cov`: 97% (Tier 4)
+- `python -m experiments.outage --repeats 3` with 6 configs: completed in about 7 min (2026-12-08 05:01 UTC)
+- GitHub Actions CI: green on PRs #1-#4 (3.11 and 3.12)
 - Fresh-clone check (git clone of the local repo into a temp dir, new Python 3.12 venv, `pip install -e ".[dev]"`, `ruff check .`, `ruff format --check .`, `pytest -q`): VERIFIED, 399 passed (2026-12-08). Not yet verified from a GitHub clone: nothing has been pushed.
 - `pytest --cov`: 97% line+branch coverage of src/resilab (Tier 1)
 
-LAST VERIFIED WORKING STATE: see `git log -1` on this commit (Tier 3 complete, 2026-12-08)
+LAST VERIFIED WORKING STATE: head of claude/experiment-tier4 (Tier 4 complete, 2026-12-08)
 
 CONCEPTS TO REVIEW:
 - Full jitter vs equal jitter vs no jitter; why synchronized retries cause load spikes.
@@ -89,3 +99,5 @@ CONCEPTS TO REVIEW:
 - Deadlines vs attempt counts; deadline propagation.
 - Token bucket refill math; asyncio.Lock fairness (FIFO).
 - Retry-After semantics (RFC 9110 section 10.2.3).
+- Circuit breaker states; consecutive-failure vs failure-rate triggers.
+- Retry budgets; open-loop vs closed-loop load and why it changed the budget result.
